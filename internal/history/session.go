@@ -3,9 +3,12 @@ package history
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -245,6 +248,196 @@ func RenameSession(projectRoot, from, to string) error {
 	}
 	if wasCurrent {
 		return SetCurrentSession(projectRoot, to)
+	}
+	return nil
+}
+
+// ForkSession copies a session's conversation under a new name and returns the
+// name it created. An empty dest names the fork after the source with the first
+// free integer suffix, starting at 2.
+//
+// A fork is an independent copy, not a branch: it carries no lineage metadata,
+// and nothing here is shared afterwards except the project-level blob store the
+// record already references by hash. That is the line the rejected
+// "branchable sessions" in doc/sessions.md draws — there is no second unit of
+// state to manage, just two sessions, as RenameSession's comment has it.
+//
+// What crosses over is the conversation and the model choice: the log segments
+// verbatim and resume.json. The record never names its session (RecordSession
+// writes version, model and root), so copied segments read back unchanged under
+// the new directory. Blobs stay put and are shared; cost.jsonl and the usage
+// ledgers are project- or provider-level and are not duplicated, so a fork adds
+// no turns to any ledger.
+//
+// undo.json deliberately does not cross over. It describes edits to one shared
+// working tree — the undo stack, the model's uncommitted files and its last
+// commit — and two sessions both claiming that state would try to commit the
+// same pending files. The fork starts with a fresh undo stack, which is what
+// switching to a different conversation does (switchTo's SetUndoStack(nil) and
+// RestorePending({})). Pre-fork edits stay undoable from the source.
+//
+// The destination is built in a sibling temp directory and renamed into place,
+// so a failure partway through a copy leaves no half-fork behind. current is
+// left alone: creating a fork, like git branch, does not move you into it.
+func ForkSession(projectRoot, source, dest string) (string, error) {
+	if err := ValidSessionName(source); err != nil {
+		return "", err
+	}
+	src, err := SessionDir(projectRoot, source)
+	if err != nil {
+		return "", err
+	}
+	if info, err := os.Stat(src); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("no session named %q", source)
+	}
+
+	if dest == "" {
+		dest, err = freeForkName(projectRoot, source)
+		if err != nil {
+			return "", err
+		}
+	}
+	if err := ValidSessionName(dest); err != nil {
+		return "", err
+	}
+	if dest == source {
+		return "", errors.New("a session cannot be forked onto itself")
+	}
+	dst, err := SessionDir(projectRoot, dest)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(dst); err == nil {
+		return "", fmt.Errorf("a session named %q already exists", dest)
+	}
+
+	// A private staging directory inside sessions/, so the final rename is on
+	// one filesystem. MkdirTemp gives each fork a name of its own: two forks
+	// cannot reach into each other's half-written copy, and a crash's leftover
+	// is never a path a later fork would remove. The leading dot makes it an
+	// invalid session name, so ListSessions skips it even if a process dies
+	// before the deferred cleanup runs.
+	sessionsDir, err := artifactPath(projectRoot, artSessions)
+	if err != nil {
+		return "", err
+	}
+	tmp, err := os.MkdirTemp(sessionsDir, ".forking-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+
+	for _, id := range []string{sartResume, sartLog} {
+		name, err := sessionArtifactPath(projectRoot, source, id)
+		if err != nil {
+			return "", err
+		}
+		a := sessionArtifacts[id]
+		if a.dir {
+			err = copyDir(filepath.Join(src, a.name), filepath.Join(tmp, a.name))
+		} else {
+			err = copyFile(name, filepath.Join(tmp, a.name))
+		}
+		if err != nil {
+			return "", fmt.Errorf("could not copy %s for the fork: %w", a.name, err)
+		}
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		return "", err
+	}
+	return dest, nil
+}
+
+// freeForkName picks the first source-N (N from 2) that is not a session.
+//
+// The base is shortened to fit maxSessionName with the suffix, and trailing
+// separators are trimmed before appending it, so a name like "spike." becomes
+// "spike-2" rather than the uglier "spike.-2". (Internal dots are legal, so
+// this is about legibility, not validity; the trailing dot Windows drops is
+// only a problem when it is the last character of the whole name.)
+func freeForkName(projectRoot, source string) (string, error) {
+	dir, err := artifactPath(projectRoot, artSessions)
+	if err != nil {
+		return "", err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	taken := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		taken[e.Name()] = true
+	}
+	for n := 2; ; n++ {
+		suffix := "-" + strconv.Itoa(n)
+		base := source
+		if len(base)+len(suffix) > maxSessionName {
+			base = base[:maxSessionName-len(suffix)]
+		}
+		base = strings.TrimRight(base, ".-_")
+		name := base + suffix
+		if !taken[name] && ValidSessionName(name) == nil {
+			return name, nil
+		}
+	}
+}
+
+// copyFile copies one file, keeping the state directory's owner-only mode.
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil // a session that has not chosen a model has no resume.json
+		}
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(out, in)
+	closeErr := out.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	return closeErr
+}
+
+// copyDir copies a directory tree, creating dst with the same private mode.
+// Symlinks are not expected in a session's state and are not followed.
+func copyDir(src, dst string) error {
+	info, err := os.Stat(src)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", src)
+	}
+	if err := os.Mkdir(dst, dirMode); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		s, d := filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())
+		if e.IsDir() {
+			if err := copyDir(s, d); err != nil {
+				return err
+			}
+			continue
+		}
+		if !e.Type().IsRegular() {
+			continue
+		}
+		if err := copyFile(s, d); err != nil {
+			return err
+		}
 	}
 	return nil
 }

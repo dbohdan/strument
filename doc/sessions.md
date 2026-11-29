@@ -69,6 +69,33 @@ steps, whether or not it had reached the budget. Five of the six surveyed
 harnesses do the same; with compaction late in the window, this is the
 backstop.
 
+## Forking a session
+
+`strument session fork [source] [name]` copies one session's conversation into
+a new, independent session. Arguments are source then name, as for `cp`. With
+no source the current session is forked; `session fork "" foo` is the way to
+fork the current session and *name* the result. With no name the fork is called
+`<source>-2`, or the first free suffix.
+
+The fork carries the record segments verbatim and the model choice
+(`resume.json`). It starts with a **fresh undo stack**: `undo.json` describes
+edits to one working tree — the undo stack, the model's uncommitted files, its
+last commit — and two sessions both claiming it would try to commit the same
+pending files. Pre-fork edits stay undoable from the source. Blobs are shared
+and are not copied; the cost and usage ledgers are project- or provider-level
+and are not duplicated, so a fork adds no turns to any ledger. The `current`
+pointer does not move, which is why working in the fork needs
+`strument -s <name> -c`: a bare `-s` starts an empty conversation.
+
+Like every `session` subcommand, fork is a shell command that reads persisted
+state; it does not capture a turn in flight in another process, and there is no
+`/session fork` slash command for that reason. It takes the project lock a chat
+session holds, so it refuses to run while Strument is open in that project —
+copying a record segment while a turn is appending to it would produce a torn
+last line. `session rename` and `session delete` do not take that lock; a fork
+concurrent with one of those remains unprotected, as those two commands always
+have been.
+
 ## Clearing, resetting and rewinding
 
 - **`/clear`** empties the conversation and stays in the session: the same as
@@ -129,7 +156,9 @@ of that rather than underneath it.
   presented as conversation also fabricates a turn nobody said.
 - **Branchable sessions** (Gemini CLI's shadow repository, connectome-host's
   Chronicle). A second unit of state for the user to manage, beside `/undo`
-  and Git, which already explore an alternative.
+  and Git, which already explore an alternative. `session fork` is not one: it
+  makes an independent copy with no lineage metadata and no shared mutable
+  state, leaving two ordinary sessions rather than a maintained branch graph.
 - **Restoring by default.** See Sessions and runs.
 
 ## What the panel persists

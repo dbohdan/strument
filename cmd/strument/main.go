@@ -1882,7 +1882,7 @@ type cli struct {
 	Config      configCmd        `cmd:""                         help:"Inspect the resolved config, or find and edit a config file."`
 	ModelConfig modelConfigCmd   `cmd:""                         help:"Fetch model metadata from a provider and print a model() configuration block."      name:"model-config"`
 	Project     projectCmd       `cmd:""                         help:"List projects with saved state, or merge state from a project's previous path."`
-	Session     sessionCmd       `cmd:""                         help:"List, rename, or delete this project's sessions."`
+	Session     sessionCmd       `cmd:""                         help:"List, rename, delete, or fork this project's sessions."`
 	Tool        toolCmd          `cmd:""                         help:"Run a read-only tool and print the result a model would receive."`
 	Shell       shellCmd         `cmd:""                         help:"Generate shell completions."`
 	Usage       usageCmd         `cmd:""                         help:"Show token usage and cost per provider for the last 24 hours, 7 days, and 30 days."`

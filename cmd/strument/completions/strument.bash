@@ -13,7 +13,7 @@ _strument_trust_options="-y --yes"
 _strument_history_commands="list path edit markdown strip zip"
 _strument_history_strip_options="--older-than -y --yes"
 _strument_history_options="-s --session -b --back"
-_strument_session_commands="list rename delete"
+_strument_session_commands="list rename delete fork"
 _strument_session_list_options="--names"
 _strument_session_delete_options="-y --yes"
 _strument_history_markdown_options="-t --turns -b --back"
@@ -173,7 +173,8 @@ _strument_complete() {
         ;;
     session)
         # rename takes an existing name and then a new one, which nothing can
-        # offer; delete takes an existing name.
+        # offer; delete takes an existing name. fork's first argument is the
+        # source session (offer names), its second the new name (offer nothing).
         if [[ -z $sub ]]; then
             _strument_words "$_strument_session_commands"
         elif [[ $cur == -* ]]; then
@@ -181,7 +182,7 @@ _strument_complete() {
             list) _strument_words "$_strument_session_list_options" ;;
             delete) _strument_words "$_strument_session_delete_options" ;;
             esac
-        elif [[ $sub == delete || ($sub == rename && $args -eq 0) ]]; then
+        elif [[ $sub == delete || ($sub == rename && $args -eq 0) || ($sub == fork && $args -eq 0) ]]; then
             _strument_words "$(_strument_find_sessions)"
         fi
         ;;

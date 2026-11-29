@@ -55,7 +55,7 @@ complete -c strument -n __fish_use_subcommand -a history -d "Inspect or edit thi
 complete -c strument -n __fish_use_subcommand -a config -d "Inspect the resolved config, or find and edit a config file"
 complete -c strument -n __fish_use_subcommand -a model-config -d "Print a model() block from a provider's catalog"
 complete -c strument -n __fish_use_subcommand -a project -d "Inspect the recorded projects, or adopt a renamed one's history"
-complete -c strument -n __fish_use_subcommand -a session -d "List, rename or delete this project's conversations"
+complete -c strument -n __fish_use_subcommand -a session -d "List, rename, delete or fork this project's conversations"
 complete -c strument -n __fish_use_subcommand -a tool -d "Run one observation tool and print what a model would see"
 complete -c strument -n __fish_use_subcommand -a shell -d "Generate shell completions"
 
@@ -112,12 +112,14 @@ complete -c strument -n "__fish_seen_subcommand_from history; and __fish_seen_su
     -s y -l yes -d "Strip without asking"
 
 # session.
-complete -c strument -n "__fish_seen_subcommand_from session; and not __fish_seen_subcommand_from list rename delete" \
+complete -c strument -n "__fish_seen_subcommand_from session; and not __fish_seen_subcommand_from list rename delete fork" \
     -a list -d "List this project's sessions"
-complete -c strument -n "__fish_seen_subcommand_from session; and not __fish_seen_subcommand_from list rename delete" \
+complete -c strument -n "__fish_seen_subcommand_from session; and not __fish_seen_subcommand_from list rename delete fork" \
     -a rename -d "Rename a session, keeping its record"
-complete -c strument -n "__fish_seen_subcommand_from session; and not __fish_seen_subcommand_from list rename delete" \
+complete -c strument -n "__fish_seen_subcommand_from session; and not __fish_seen_subcommand_from list rename delete fork" \
     -a delete -d "Delete a session and everything recorded in it"
+complete -c strument -n "__fish_seen_subcommand_from session; and not __fish_seen_subcommand_from list rename delete fork" \
+    -a fork -d "Fork a session's conversation into a new one"
 complete -c strument -n "__fish_seen_subcommand_from session; and __fish_seen_subcommand_from delete" \
     -s y -l yes -d "Delete without asking"
 complete -c strument -n "__fish_seen_subcommand_from session; and __fish_seen_subcommand_from list" \
@@ -126,6 +128,10 @@ complete -c strument -n "__fish_seen_subcommand_from session; and __fish_seen_su
 complete -c strument -n "__fish_seen_subcommand_from session; and __fish_seen_subcommand_from delete" \
     -f -a "(__strument_sessions)"
 complete -c strument -n "__fish_seen_subcommand_from session; and __fish_seen_subcommand_from rename; and test (count (commandline -opc)) -le 3" \
+    -f -a "(__strument_sessions)"
+# fork's first argument is the source session; the second is a new name, which
+# nothing can offer. An empty source means the current session.
+complete -c strument -n "__fish_seen_subcommand_from session; and __fish_seen_subcommand_from fork; and test (count (commandline -opc)) -le 3" \
     -f -a "(__strument_sessions)"
 
 # config. The scope flags name one file, so they belong to path and edit; models

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -27,6 +28,7 @@ type sessionCmd struct {
 	List   sessionListCmd   `cmd:"" help:"List this project's sessions."`
 	Rename sessionRenameCmd `cmd:"" help:"Rename a session, keeping its record."`
 	Delete sessionDeleteCmd `cmd:"" help:"Delete a session and everything recorded in it."`
+	Fork   sessionForkCmd   `cmd:"" help:"Fork a session's conversation into a new one."`
 }
 
 type sessionListCmd struct {
@@ -159,6 +161,56 @@ func confirmDeleteSession() bool {
 	}
 	answer := strings.ToLower(strings.TrimSpace(line))
 	return answer == "y" || answer == "yes"
+}
+
+// sessionForkCmd copies a session's conversation into a new one.
+//
+// The arguments are source then destination, as cp and mv have them. Either is
+// optional, but the destination can only be given after the source: an empty
+// source (`strument session fork "" foo`) means the session a resume would pick
+// up, which is how you name a fork of the current session. With neither, the
+// fork of the current session is named <source>-2, -3, and so on.
+type sessionForkCmd struct {
+	Source string `arg:"" help:"Session to fork (default: the last one used). An empty string also means that." optional:"" placeholder:"<name>"`
+	Name   string `arg:"" help:"Name for the new session (default: <source>-2, or the first free suffix)."      optional:"" placeholder:"<name>"`
+}
+
+func (c *sessionForkCmd) Run() error {
+	root, err := historyRoot()
+	if err != nil {
+		return err
+	}
+
+	// A chat holds the project lock for its whole session. Taking the same lock
+	// here makes the fork a snapshot: no other process is appending to a record
+	// segment while we copy it, and a second fork cannot share staging state
+	// with us. A project with no state directory has neither sessions nor a
+	// running chat, so a missing lock file is harmless — ForkSession refuses the
+	// missing source with its usual message. project adopt takes this lock for
+	// the same reason, so a fork and an adopt cannot run against each other.
+	lk, locked, err := acquireProjectLock(root)
+	switch {
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("could not lock the project state directory: %w", err)
+	case err == nil && !locked:
+		return errors.New("an instance is already running in this project; exit it before forking a session")
+	case locked:
+		defer lk.Close()
+	}
+
+	source := c.Source
+	if source == "" {
+		source = history.CurrentSession(root)
+	}
+	name, err := history.ForkSession(root, source, c.Name)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Forked %s to %s.\n", source, name)
+	fmt.Println("The fork has the conversation and model, with a fresh undo stack. " +
+		"Stored tool output is shared between sessions and is kept.")
+	fmt.Printf("Work in it with: strument -s %s -c\n", name)
+	return nil
 }
 
 // sessionLog holds the record segment for whichever conversation is active.

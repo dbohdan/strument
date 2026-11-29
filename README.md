@@ -199,7 +199,7 @@ A `SIGKILL`, a crash, or a power loss still ends the run with no `/undo` saved a
 - `/yes [add <name> ... | drop <name> ... | reset]`&thinsp;&mdash;&thinsp;show or change which prompts are approved automatically. On its own it lists each approval and where it came from: `--yes`, the config's `auto_approve`, or this run. Dropping one makes Strument ask again mid-run, which is useful when a turn starts going somewhere unexpected.
 - `/attach <file> ...`&thinsp;&mdash;&thinsp;attach images (PNG, JPEG, GIF, WebP) to your next message, from anywhere on disk. On its own it lists what is attached; `/attach drop` removes attachments. Attaching the same image twice keeps one copy. A file attached again after it changed is kept beside the earlier copy, as `foo.png#1` and `foo.png#2`, and two different files with the same name are labelled with enough of their directories to tell them apart. `/attach drop foo.png#2` removes one version, `/attach drop foo.png` all of them. Attachments go with one message only. A model that does not accept images is told an image was there and that it could not see it, rather than the request failing; declare `input_modalities` for one that can.
 - `/check [<name>]`&thinsp;&mdash;&thinsp;run a project check by name, or all checks if no name is given. Checks run in the order the config lists them and stop at the first failure. On failure or non-empty output, Strument offers to add the transcript to the chat. A successful check with no output is not offered to the chat.
-- `/session`, `/session new|switch|rename|delete <name>`&thinsp;&mdash;&thinsp;list this project's sessions, or create, switch to, rename, or delete one. See [Sessions](#sessions).
+- `/session`, `/session new|switch|rename|delete <name>`&thinsp;&mdash;&thinsp;list this project's sessions, or create, switch to, rename, or delete one. See [Sessions](#sessions). (`session fork` is a shell subcommand, not a slash command.)
 - `/commits [on | off]`&thinsp;&mdash;&thinsp;show or change whether the model may commit its edits. With no argument, it shows the current setting. `--no-commits` starts a session with commits off, and `commits = False` in the config makes that the default. With commits off, edits are still written to the working tree, and `/undo` and `/diff` still work.
 - `/undo`&thinsp;&mdash;&thinsp;revert the last turn. Restores files changed through Strument's file tools and removes the commits the turn made, if they are still the newest on the branch and unpushed.
 - `/rewind [<n>]`&thinsp;&mdash;&thinsp;take the last `n` turns (default 1) out of the conversation, for a turn that went wrong in a way that would steer the next one. Files are not changed, and Strument names any the rewound turns edited; `/undo` reverts edits. The turns stay in the session record, and `--continue` restores the conversation without them. Turns that compaction has rolled away cannot be rewound.
@@ -236,6 +236,11 @@ A session starts with an empty conversation; `-c` (`--continue`) restores its co
 
 Inside Strument, `/session` lists, switches, renames, and deletes sessions.
 From the shell, the subcommands `strument session list`, `rename`, and `delete` do the same.
+`strument session fork [source] [name]` copies a session's conversation into a new one:
+the fork has its own record and model choice, a fresh undo stack, and shares stored tool output with the source.
+Arguments are source then name, like `cp`; with no source the current session is forked, and `session fork "" foo` forks the current session to `foo`.
+With no name the fork is called `<source>-2` (or the first free suffix).
+Forking does not change which session a bare `strument` opens, so work in the fork with `strument -s <name> -c`.
 [`doc/history.md`](doc/history.md) and [`doc/sessions.md`](doc/sessions.md) have the details.
 
 ### Session records

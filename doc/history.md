@@ -46,6 +46,14 @@ From the shell:
 - `strument session rename` renames a session.
 - `strument session delete` deletes one after saying what that removes. The
   stored tool output stays, because it is shared between sessions.
+- `strument session fork [source] [name]` copies a session's conversation into
+  a new one. Arguments are source then name, as for `cp`; with no source the
+  current session is forked, and `session fork "" foo` forks the current
+  session to `foo`. With no name the fork is called `<source>-2`, or the first
+  free suffix. The fork gets its own record segments and model choice, a fresh
+  undo stack, and shares the blobs (which is why they are not copied). The
+  `current` pointer does not move: work in the fork with
+  `strument -s <name> -c`.
 
 ## The session record
 
