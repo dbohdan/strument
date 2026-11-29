@@ -13,9 +13,10 @@ import (
 // Layout choices: block elements are separated by one blank line (a single
 // newline once inside a list), blockquotes get a "│ " prefix on every
 // line, list items get bullets or ordinals with a two-space hanging indent
-// per level, and tables render as cells joined with " │ " (streaming rules
-// out column alignment). Link targets print after the label as " (url)";
-// bare URLs print once.
+// per level, and tables are buffered until their last cell arrives so every
+// column can be padded to the width of its widest cell and joined with " │ ".
+// A table is the one block that does not stream; its words are all preserved.
+// Link targets print after the label as " (url)"; bare URLs print once.
 type ANSI struct {
 	w     io.Writer
 	color bool
@@ -26,6 +27,11 @@ type ANSI struct {
 	styles     []string
 	trailingNL int  // newlines at the tail of the visible output
 	wrote      bool // any visible output yet
+
+	// A table is buffered until its last cell has arrived: aligning a column
+	// needs the widest cell in it, and that cell is often in a later row. The
+	// surrounding prose still streams; only the table block is deferred.
+	table *tableBuffer
 }
 
 type ansiFrame struct {
@@ -34,8 +40,133 @@ type ansiFrame struct {
 	checked  bool
 	children int // tokens and text runs rendered into this frame
 	ord      int // last ordinal for ListOrdered
-	row      int // rows opened so far for Table
-	cell     int // cells opened so far for TableRow
+}
+
+// tableBuffer accumulates a table's rows while it streams. A cell holds its
+// visible text; inline markup (bold, code, a link) has already been reduced to
+// text by the parser, so recording AddText is enough to measure and render it.
+// Inline *color* inside a cell is not replayed — color is cosmetic, and the
+// cell's words are what the review surface has to preserve.
+type tableBuffer struct {
+	rows [][]string
+	cur  []string
+	// cell is the index of the open cell within the current row, or -1 when
+	// between cells. Row 0 is the header.
+	cell int
+}
+
+func newTableBuffer() *tableBuffer {
+	return &tableBuffer{cell: -1}
+}
+
+func (b *tableBuffer) openRow() {
+	b.cur = nil
+	b.cell = -1
+}
+
+func (b *tableBuffer) openCell() {
+	b.cur = append(b.cur, "")
+	b.cell = len(b.cur) - 1
+}
+
+func (b *tableBuffer) addText(text string) {
+	if b.cell >= 0 {
+		b.cur[b.cell] += text
+	}
+}
+
+func (b *tableBuffer) closeRow() {
+	if b.cur != nil {
+		b.rows = append(b.rows, b.cur)
+	}
+	b.cur = nil
+	b.cell = -1
+}
+
+// Flush implements the optional interface Parser.End calls. A table left open
+// at the end of the stream has no EndToken(Table) to draw it, so finish any
+// open row, emit the aligned rows, and drop the leftover table frames from the
+// stack so the renderer is left in a consistent state.
+func (r *ANSI) Flush() {
+	if !r.inTable() {
+		return
+	}
+	// The parser leaves the final Table/TableRow/TableCell open. Close the
+	// current cell's row into the buffer (openCell already appended it).
+	if r.table.cur != nil {
+		r.table.closeRow()
+	}
+	// Pop the buffered table frames (everything from Table up), since no
+	// matching EndToken events will arrive for them.
+	for len(r.stack) > 0 && r.stack[len(r.stack)-1].tok != Table {
+		r.stack = r.stack[:len(r.stack)-1]
+	}
+	if len(r.stack) > 0 && r.stack[len(r.stack)-1].tok == Table {
+		r.stack = r.stack[:len(r.stack)-1]
+	}
+	r.flushTable()
+}
+
+// flushTable draws the buffered table with each column at the width of its
+// widest cell, then clears the buffer. Column alignment is only knowable once
+// every row has arrived, so the table is the one block that does not stream.
+//
+// The separator under the header spans the rendered width instead of the old
+// fixed 40 columns. A table wider than the terminal is left aligned and lets
+// the terminal wrap it; no cell's text is ever shortened to make it fit.
+func (r *ANSI) flushTable() {
+	b := r.table
+	r.table = nil
+	if len(b.rows) == 0 {
+		return
+	}
+
+	cols := 0
+	for _, row := range b.rows {
+		if len(row) > cols {
+			cols = len(row)
+		}
+	}
+	widths := make([]int, cols)
+	for _, row := range b.rows {
+		for i, cell := range row {
+			if w := displayWidth(cell); w > widths[i] {
+				widths[i] = w
+			}
+		}
+	}
+
+	const sep = " │ "
+	rowWidth := func() int {
+		w := displayWidth(sep) * (cols - 1)
+		for _, cw := range widths {
+			w += cw
+		}
+		return w
+	}()
+
+	// One leading space per row matches the cell text the parser keeps from
+	// "| Name |", and gives the whole table a left margin.
+	for ri, row := range b.rows {
+		r.ensureNewlines(1)
+		r.lineStart()
+		for i := range cols {
+			if i > 0 {
+				r.out(sep)
+			}
+			cell := ""
+			if i < len(row) {
+				cell = row[i]
+			}
+			r.out(padRight(cell, widths[i]))
+		}
+		if ri == 0 {
+			// Header underline, sized to the table rather than a fixed 40.
+			r.out("\n" + r.prefix() + strings.Repeat("─", rowWidth))
+		}
+	}
+	// A table is a block: leave the trailing blank line other blocks do.
+	r.ensureNewlines(1)
 }
 
 // NewANSI returns an ANSI renderer writing to w. With color false it emits
@@ -208,8 +339,27 @@ func (r *ANSI) nested() bool {
 	return false
 }
 
+// inTable reports whether a table is currently being buffered. While it is,
+// every event belongs to the table until EndToken(Table) flushes it.
+func (r *ANSI) inTable() bool { return r.table != nil }
+
 // AddToken implements Renderer.
 func (r *ANSI) AddToken(t Token) {
+	// While a table is buffered, tokens never reach the terminal: rows and
+	// cells open slots in the buffer, and inline tokens (bold, code, link) are
+	// recorded as frames but emit no styling. The table is drawn once, aligned,
+	// when its EndToken arrives.
+	if r.inTable() {
+		switch t {
+		case TableRow:
+			r.table.openRow()
+		case TableCell:
+			r.table.openCell()
+		}
+		r.stack = append(r.stack, ansiFrame{tok: t})
+		return
+	}
+
 	parent := &r.stack[len(r.stack)-1]
 
 	if isBlock(t) {
@@ -227,6 +377,11 @@ func (r *ANSI) AddToken(t Token) {
 	parent.children++
 
 	switch t {
+	case Table:
+		// Begin buffering. isBlock above already left the blank line before
+		// the table; the rows and the trailing blank line are written at
+		// flush, once every column's width is known.
+		r.table = newTableBuffer()
 	case LineBreak:
 		r.out("\n")
 	case Rule:
@@ -245,15 +400,6 @@ func (r *ANSI) AddToken(t Token) {
 		} else {
 			r.out("• ")
 		}
-	case TableRow:
-		r.ensureNewlines(1)
-		r.lineStart()
-		parent.row++
-	case TableCell:
-		parent.cell++
-		if parent.cell > 1 {
-			r.out(" │ ")
-		}
 	case Heading1, Heading2, Heading3, Heading4, Heading5, Heading6:
 		r.lineStart()
 		if n := int(t) - int(Heading1) + 1; n <= 3 {
@@ -269,8 +415,24 @@ func (r *ANSI) AddToken(t Token) {
 // EndToken implements Renderer.
 func (r *ANSI) EndToken() {
 	f := r.stack[len(r.stack)-1]
-	r.popStyle(r.styleFor(f.tok))
 	r.stack = r.stack[:len(r.stack)-1]
+
+	if r.inTable() {
+		switch f.tok {
+		case Link, Image:
+			// ANSI prints a link's target after its label; keep it in the cell.
+			if f.href != "" {
+				r.table.addText(" (" + f.href + ")")
+			}
+		case TableRow:
+			r.table.closeRow()
+		case Table:
+			r.flushTable()
+		}
+		return // no style was pushed while buffering
+	}
+
+	r.popStyle(r.styleFor(f.tok))
 
 	switch f.tok {
 	case Checkbox:
@@ -286,13 +448,8 @@ func (r *ANSI) EndToken() {
 			r.out(" (" + f.href + ")")
 			r.reapplyStyles()
 		}
-	case TableRow:
-		if top := &r.stack[len(r.stack)-1]; top.tok == Table && top.row == 1 {
-			// Underline the header row.
-			r.out("\n" + r.prefix() + strings.Repeat("─", 40))
-		}
 	case Rule, Paragraph, Heading1, Heading2, Heading3, Heading4, Heading5, Heading6,
-		CodeBlock, CodeFence, Table, EquationBlock:
+		CodeBlock, CodeFence, EquationBlock:
 		r.ensureNewlines(1)
 	default:
 	}
@@ -300,6 +457,10 @@ func (r *ANSI) EndToken() {
 
 // AddText implements Renderer.
 func (r *ANSI) AddText(text string) {
+	if r.inTable() {
+		r.table.addText(text)
+		return
+	}
 	r.stack[len(r.stack)-1].children++
 	for i, line := range strings.Split(text, "\n") {
 		if i > 0 {

@@ -97,13 +97,78 @@ func TestANSIColorMatchesPlain(t *testing.T) {
 func TestANSITable(t *testing.T) {
 	doc := "| Name | Age |\n| --- | --- |\n| Ada | 36 |\n"
 	got := renderANSI(doc, false, false)
-	for _, want := range []string{" Name  │  Age ", " Ada  │  36 "} {
+	// The header and body rows align: the shorter "Ada" and "36" are padded
+	// to the widths of "Name" and "Age", so the │ bars sit in one column.
+	for _, want := range []string{" Name  │  Age ", " Ada   │  36  "} {
 		if !strings.Contains(got, want) {
-			t.Errorf("table output missing %q:\n%q", want, got)
+			t.Errorf("aligned table output missing %q:\n%q", want, got)
 		}
 	}
 	if !strings.Contains(got, "─") {
 		t.Errorf("missing header underline:\n%q", got)
+	}
+	// Both bars must be at the same column in the header and body rows.
+	lines := strings.Split(strings.TrimRight(got, "\n"), "\n")
+	bar := func(s string) int { return strings.Index(s, "│") }
+	if len(lines) < 3 || bar(lines[0]) != bar(lines[2]) {
+		t.Errorf("columns are not aligned:\n%q", got)
+	}
+}
+
+// barColumn is the display column the cell separator sits in. Comparing byte
+// offsets would call a double-width 漢字 misaligned: it is two columns wide
+// but six bytes.
+func barColumn(line string) int {
+	before, _, ok := strings.Cut(line, "│")
+	if !ok {
+		return -1
+	}
+	return displayWidth(before)
+}
+
+// A wide cell in a later row sets the column width for the header too, and
+// CJK characters count as two columns so the bars still line up.
+func TestANSITableAlignmentUsesDisplayWidth(t *testing.T) {
+	got := renderANSI("| A | B |\n| --- | --- |\n| long cell | x |\n", false, false)
+	lines := strings.Split(strings.TrimRight(got, "\n"), "\n")
+	if len(lines) < 3 {
+		t.Fatalf("expected a header, rule, and body row:\n%q", got)
+	}
+	if barColumn(lines[0]) != barColumn(lines[2]) {
+		t.Errorf("a wide body cell did not widen the header column:\n%q", got)
+	}
+
+	// Built from runes so the source holds no Han characters: gosmopolitan
+	// would flag the literal, but the test is about East Asian width.
+	han := string(rune(0x6f22)) + string(rune(0x5b57)) // 漢字, four columns
+	wide := renderANSI("| "+han+" | x |\n| --- | --- |\n| a | b |\n", false, false)
+	wideLines := strings.Split(strings.TrimRight(wide, "\n"), "\n")
+	if len(wideLines) < 3 || barColumn(wideLines[0]) != barColumn(wideLines[2]) {
+		t.Errorf("a double-width CJK cell misaligned the columns:\n%q", wide)
+	}
+}
+
+// A table is the only deferred block. Prose around it still streams, and a
+// table followed by prose is drawn before that prose rather than held to End.
+func TestANSITableFlushesBeforeFollowingProse(t *testing.T) {
+	var sb strings.Builder
+	p := NewParser(NewANSI(&sb, false, DefaultTheme(), testRuleWidth))
+	p.Write("| A | B |\n| --- | --- |\n| 1 | 2 |\n\nAfter.\n")
+
+	// End() has not been called: the table must already be on screen.
+	beforeEnd := sb.String()
+	if !strings.Contains(beforeEnd, "│") || !strings.Contains(beforeEnd, "After.") {
+		t.Errorf("the table and its following prose did not stream:\n%q", beforeEnd)
+	}
+	// Every cell's text survives; alignment never shortens a cell.
+	for _, want := range []string{"A", "B", "1", "2"} {
+		if !strings.Contains(beforeEnd, want) {
+			t.Errorf("cell %q is missing:\n%q", want, beforeEnd)
+		}
+	}
+	p.End()
+	if sb.String() != beforeEnd {
+		t.Errorf("End() changed the output:\n%q\nvs\n%q", sb.String(), beforeEnd)
 	}
 }
 

@@ -73,10 +73,17 @@ func (p *Parser) Write(chunk string) {
 }
 
 // End finishes rendering: any pending characters are flushed as if the
-// stream ended with a newline.
+// stream ended with a newline, then renderers that buffer a whole block
+// (tables, whose column widths are only known once every row has arrived) are
+// told the stream has ended so they can emit it. A table at the very end of a
+// document never gets an EndToken, so without this hook it would never be
+// drawn.
 func (p *Parser) End() {
 	if len(p.pending) > 0 || p.token == tokMaybeLink {
 		p.Write("\n")
+	}
+	if f, ok := p.renderer.(interface{ Flush() }); ok {
+		f.Flush()
 	}
 }
 
