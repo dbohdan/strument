@@ -89,12 +89,14 @@ pointer does not move, which is why working in the fork needs
 
 Like every `session` subcommand, fork is a shell command that reads persisted
 state; it does not capture a turn in flight in another process, and there is no
-`/session fork` slash command for that reason. It takes the project lock a chat
-session holds, so it refuses to run while Strument is open in that project —
-copying a record segment while a turn is appending to it would produce a torn
-last line. `session rename` and `session delete` do not take that lock; a fork
-concurrent with one of those remains unprotected, as those two commands always
-have been.
+`/session fork` slash command for that reason. The mutating shell subcommands —
+`fork`, `rename` and `delete` — take the same project lock a chat holds for its
+whole session, and so refuse to run while Strument is open in that project:
+copying, moving or deleting a session under a live turn would tear a record
+segment or lose work. `session list` deliberately does not lock, so it and the
+shell completions it drives keep working with a chat open. A project with no
+state directory has nothing to lock; the commands refuse the missing session
+with their usual message.
 
 ## Clearing, resetting and rewinding
 

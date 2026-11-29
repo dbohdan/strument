@@ -85,6 +85,29 @@ func sessionLine(s history.Session) string {
 		render.Plural(s.Runs, "run", "runs"), last, render.Bytes(s.Bytes))
 }
 
+// lockSessionMutation takes the project lock a chat holds for its whole
+// session, so a session command cannot move, copy, or delete state under a
+// running one. The returned release must be deferred by the caller. action
+// names the operation, so a refusal says what to stop before.
+//
+// A project with no state directory has neither sessions nor a chat, so a
+// missing lock file is not an error: the command's own check refuses the
+// missing session with its usual message. session list deliberately does not
+// take this lock — it is read-only and drives shell completions, which have to
+// keep working while a chat is open.
+func lockSessionMutation(root, action string) (release func(), err error) {
+	lk, locked, err := acquireProjectLock(root)
+	switch {
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return nil, fmt.Errorf("could not lock the project state directory: %w", err)
+	case err == nil && !locked:
+		return nil, fmt.Errorf("an instance is already running in this project; exit it before %s", action)
+	case locked:
+		return func() { _ = lk.Close() }, nil
+	}
+	return func() {}, nil
+}
+
 type sessionRenameCmd struct {
 	From string `arg:"" help:"The session to rename."`
 	To   string `arg:"" help:"Its new name."`
@@ -95,6 +118,11 @@ func (c *sessionRenameCmd) Run() error {
 	if err != nil {
 		return err
 	}
+	release, err := lockSessionMutation(root, "renaming a session")
+	if err != nil {
+		return err
+	}
+	defer release()
 	if err := history.RenameSession(root, c.From, c.To); err != nil {
 		return err
 	}
@@ -122,6 +150,14 @@ func (c *sessionDeleteCmd) Run() error {
 	if err != nil {
 		return err
 	}
+	// Held across the listing, the confirmation, and the deletion: a check
+	// followed by an unlocked RemoveAll would let a chat record a turn in the
+	// session between the two, and the delete would take that turn with it.
+	release, err := lockSessionMutation(root, "deleting a session")
+	if err != nil {
+		return err
+	}
+	defer release()
 	sessions, err := history.ListSessions(root)
 	if err != nil {
 		return err
@@ -180,23 +216,14 @@ func (c *sessionForkCmd) Run() error {
 	if err != nil {
 		return err
 	}
-
-	// A chat holds the project lock for its whole session. Taking the same lock
-	// here makes the fork a snapshot: no other process is appending to a record
-	// segment while we copy it, and a second fork cannot share staging state
-	// with us. A project with no state directory has neither sessions nor a
-	// running chat, so a missing lock file is harmless — ForkSession refuses the
-	// missing source with its usual message. project adopt takes this lock for
-	// the same reason, so a fork and an adopt cannot run against each other.
-	lk, locked, err := acquireProjectLock(root)
-	switch {
-	case err != nil && !errors.Is(err, os.ErrNotExist):
-		return fmt.Errorf("could not lock the project state directory: %w", err)
-	case err == nil && !locked:
-		return errors.New("an instance is already running in this project; exit it before forking a session")
-	case locked:
-		defer lk.Close()
+	// The lock makes the fork a snapshot: no other process is appending to a
+	// record segment while we copy it, and no rename or delete can move the
+	// source out from under us. project adopt takes the same lock.
+	release, err := lockSessionMutation(root, "forking a session")
+	if err != nil {
+		return err
 	}
+	defer release()
 
 	source := c.Source
 	if source == "" {

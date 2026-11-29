@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofrs/flock"
+
 	"dbohdan.com/strument/internal/coder"
 	"dbohdan.com/strument/internal/config"
 	"dbohdan.com/strument/internal/history"
@@ -193,5 +195,76 @@ func TestSessionForkCmd(t *testing.T) {
 	}
 	if err := (&sessionForkCmd{Source: "gone", Name: "x"}).Run(); err == nil {
 		t.Error("forking a missing source was allowed")
+	}
+}
+
+// A chat holds the project lock for its whole session. The three mutating
+// session commands take the same lock, so none of them can move, copy, or
+// delete a session under a live turn. Each refuses while the lock is held and
+// leaves the session exactly where it was.
+func TestSessionMutationsRefuseWhileProjectIsLocked(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	project := filepath.Join(t.TempDir(), "scratch-project")
+	seedForkSource(t, project, "review")
+
+	lockPath, err := history.LockPath(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lk := flock.New(lockPath)
+	locked, err := lk.TryLock()
+	if err != nil || !locked {
+		t.Fatalf("could not hold the project lock for the test: locked=%v err=%v", locked, err)
+	}
+	defer lk.Close()
+
+	cases := []struct {
+		name string
+		run  func() error
+	}{
+		{"fork", func() error { return (&sessionForkCmd{Source: "review", Name: "forked"}).Run() }},
+		{"rename", func() error { return (&sessionRenameCmd{From: "review", To: "renamed"}).Run() }},
+		{"delete", func() error { return (&sessionDeleteCmd{Name: "review", Yes: true}).Run() }},
+	}
+	for _, tc := range cases {
+		err := tc.run()
+		if err == nil || !strings.Contains(err.Error(), "an instance is already running") {
+			t.Errorf("%s while locked: err = %v; want a refusal naming the running instance", tc.name, err)
+		}
+	}
+
+	sessions, err := history.ListSessions(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 1 || sessions[0].Name != "review" {
+		t.Errorf("a refused mutation changed the sessions: %+v", sessions)
+	}
+	// The read-only listing stays unlocked, so completions keep working under
+	// a running chat.
+	if err := (&sessionListCmd{Names: true}).Run(); err != nil {
+		t.Errorf("session list should not need the project lock: %v", err)
+	}
+}
+
+// With the lock free, rename and delete work as before — the lock is a guard
+// against a concurrent chat, not a new restriction on ordinary use.
+func TestSessionRenameAndDeleteWhenUnlocked(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	project := filepath.Join(t.TempDir(), "scratch-project")
+	seedForkSource(t, project, "review")
+
+	if err := (&sessionRenameCmd{From: "review", To: "renamed"}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&sessionDeleteCmd{Name: "renamed", Yes: true}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	sessions, err := history.ListSessions(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 0 {
+		t.Errorf("rename + delete left sessions behind: %+v", sessions)
 	}
 }
