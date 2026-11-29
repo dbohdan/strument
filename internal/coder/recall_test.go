@@ -201,6 +201,66 @@ hits.map(h => [h.id, h.speaker, h.in_conversation, h.line].join(" ")).join("; ")
 	}
 }
 
+// A line that is both a match and context for an earlier match is still a
+// match. Emitting "match: j == i" marked it false once a previous window had
+// covered it, so a hit disappeared from a result that had counted it — the
+// same bug workspace.grep fixed after running it.
+func TestRecallDataMarksEveryMatchingLine(t *testing.T) {
+	c := &Coder{SessionRecords: func() []record.Record {
+		return []record.Record{
+			{Type: record.KindMessage, Role: llm.RoleUser, Text: "foo one\nfoo two\nfoo three"},
+			{Type: record.KindTurn},
+		}
+	}}
+	rows, err := runRecallData(c, &bridgedCall{Args: map[string]any{
+		"pattern": "foo", "from": "conversation", "context_lines": 1, "newest": 10,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := rows.([]map[string]any)
+	if !ok {
+		t.Fatalf("result is %T, want []map[string]any", rows)
+	}
+	if len(got) != 3 {
+		t.Fatalf("got %d rows, want all three lines: %+v", len(got), got)
+	}
+	for _, r := range got {
+		if r["match"] != true {
+			t.Errorf("line %v matches %q but is marked match=%v: %+v", r["line"], r["text"], r["match"], got)
+		}
+	}
+}
+
+// A pattern that spans lines matches the message but no single line, so the
+// data path must still return the line where the match starts, as the prose
+// path does. Before the fallback it returned an empty array and a program
+// could not tell the message had matched.
+func TestRecallDataFallsBackForAMultilinePattern(t *testing.T) {
+	c := &Coder{SessionRecords: func() []record.Record {
+		return []record.Record{
+			{Type: record.KindMessage, Role: llm.RoleUser, Text: "alpha\nbeta\ngamma"},
+			{Type: record.KindTurn},
+		}
+	}}
+	rows, err := runRecallData(c, &bridgedCall{Args: map[string]any{
+		"pattern": "alpha\nbeta", "from": "conversation", "newest": 10,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := rows.([]map[string]any)
+	if !ok {
+		t.Fatalf("result is %T, want []map[string]any", rows)
+	}
+	if len(got) == 0 {
+		t.Fatal("a multiline match produced no rows")
+	}
+	if got[0]["line"] != 1 {
+		t.Errorf("the match starts on line 1, got %+v", got[0])
+	}
+}
+
 // A session without a record has no recall in programs either: a program
 // can reach exactly the tools the model can.
 func TestRecallIsNotInProgramsWhenNotOffered(t *testing.T) {

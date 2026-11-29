@@ -157,9 +157,12 @@ func (e recallEntry) inScope(from string) bool {
 // the number of turns. A turn ends at its "turn" record; messages after the
 // last one belong to the turn in progress.
 //
-// Earlier recall results are left out. They are copies of the record, so a
-// search would find its own previous answers, and each repetition would make a
-// fact look better attested than it is.
+// Results produced by the direct recall tool are left out: they are copies of
+// messages the record already holds, so a search would otherwise find the same
+// statement again and count it twice. This is duplicate suppression, not a
+// guarantee against self-attestation: a run_code result, an assistant reply
+// quoting a recalled answer, or any other derived text remains searchable.
+// Excluding all of that would also drop legitimate program conclusions.
 func recallEntries(records []record.Record) ([]recallEntry, int) {
 	var out []recallEntry
 	turn, index := 1, 0
@@ -448,16 +451,34 @@ func runRecallData(c *Coder, call *bridgedCall) (any, error) {
 			break
 		}
 		lines := strings.Split(e.text, "\n")
-		last := -1
+		// Precompute which lines match before emitting any context. A line
+		// that is both a match and context for an earlier one is still a
+		// match: the same fix workspace.grep made after a hit disappeared
+		// from a listing that had counted it. Computing "j == i" here would
+		// mark that line false once an earlier match's window covered it.
+		isMatch := make([]bool, len(lines))
+		var matches []int
 		for i, l := range lines {
-			if !re.MatchString(l) {
-				continue
+			if re.MatchString(l) {
+				isMatch[i] = true
+				matches = append(matches, i)
 			}
+		}
+		if len(matches) == 0 {
+			// The pattern spans lines, so no single line matches; show where
+			// the match starts, as matchingLines does for prose.
+			loc := re.FindStringIndex(e.text)
+			if loc != nil {
+				matches = []int{strings.Count(e.text[:loc[0]], "\n")}
+			}
+		}
+		last := -1
+		for _, i := range matches {
 			for j := max(i-a.ContextLines, last+1); j <= min(i+a.ContextLines, len(lines)-1); j++ {
 				out = append(out, map[string]any{
 					"id": e.id(), "turn": e.turn, "speaker": e.speaker(),
 					"in_conversation": visible[e.text], "line": j + 1,
-					"text": clipLine(lines[j], re), "match": j == i,
+					"text": clipLine(lines[j], re), "match": isMatch[j],
 				})
 				last = j
 			}

@@ -121,9 +121,12 @@ func codeFuncByName(name string) *codeFuncDef {
 var recallDataFunc = codeFuncDef{
 	name: "recall",
 	summary: "recall({pattern, from, ignore_case, context_lines, newest}) searches the session record " +
-		"as the recall tool does and returns an array of {id, turn, speaker, in_conversation, line, text} " +
-		"for the matching lines, newest message first; from and newest mean what they mean for the tool, " +
-		"except that matches still in this conversation are included, marked in_conversation: true.",
+		"as the recall tool does and returns an array of {id, turn, speaker, in_conversation, line, text, match} " +
+		"for the matching lines, newest message first; context lines have match: false and a line's text " +
+		"is clipped to 300 runes around the match, marked with \"…\". From and newest mean what they mean for the tool, " +
+		"except that matches still in this conversation are included, marked in_conversation: true. " +
+		"Rows you return or print are recorded as this run's result, so a later recall can find them " +
+		"again. They are copies of the messages you already found, not a second source.",
 	params: []string{"pattern", "from", "ignore_case", "context_lines", "newest"},
 	fn:     runRecallData,
 }
