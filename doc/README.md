@@ -251,9 +251,9 @@ inherited from aider.
   - `sandbox/` — the Landlock policy: which paths a session may write to, and
     the one call that confines the process. Linux-only, with a stub that
     refuses elsewhere; the writable-set derivation is pure and tested without
-    a kernel. See [`security.md`](security.md), and the draft
-    [`allow-write-design.md`](allow-write-design.md) for a proposed single
-    writable-path setting that also reaches the file tools.
+    a kernel. See [`security.md`](security.md), and the design decision in
+    [`allow-write-design.md`](allow-write-design.md) for a single writable-path
+    setting that also reaches the file tools.
   - `shlex/` — splitting a command string into argv on shell rules, small on
     purpose. Shared by the REPL's slash commands and by `strument config edit`
     for `$VISUAL`/`$EDITOR`. The caveat it exists to hold in one place: a
