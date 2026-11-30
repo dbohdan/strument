@@ -124,7 +124,7 @@ the raw archive.
 ## Records
 
 - Distilled scores and the runner: `data/scores.jsonl`, `data/run.py`.
-- Raw transcripts (32), both score files, and the runner, compressed with
-  `zstd -19 --long=27`:
+- Raw transcripts (32), both score files, and the runner, as a Zstandard
+  archive:
   [`experimental-data/strument/2026-11-recall-wording/runs.tar.zst`](https://github.com/dbohdan/experimental-data/blob/676952c/strument/2026-11-recall-wording/runs.tar.zst)
   at commit `676952c`. Checked for API keys before committing; none present.

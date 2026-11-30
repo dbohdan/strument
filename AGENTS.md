@@ -261,8 +261,11 @@ Past trials live one directory each under
   outputs) go to
   [`dbohdan/experimental-data`](https://github.com/dbohdan/experimental-data)
   under `strument/<experiment>/`, compressed and checked for keys, and the
-  write-up links to them at that repository's commit. Archives are ignored
-  here: they once reached 47 MB of an unmerged branch's history.
+  write-up links to them at that repository's commit. Prefer Zstandard; a
+  default compression is fine below 100 KiB uncompressed, and at or above it
+  use a stronger setting — that repository's `strument/README.md` has the
+  commands and the reason. Archives are ignored here: they once reached 47 MB
+  of an unmerged branch's history.
 - **Model-run commands get a filtered environment.** The rule is about *who
   caused the command*, not which command it is: anything the model caused —
   the `bash` tool, the `check` tool, the `scraper` command — runs under the
