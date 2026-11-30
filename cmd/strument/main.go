@@ -311,6 +311,7 @@ func (c *chatCmd) Run() error {
 			granted := policy.Granted()
 			cdr.Sandbox.Writable = granted
 			cdr.Sandbox.Skipped = missingPaths(cfg.SandboxWrite, granted)
+			warnSkippedWriteRoots(cdr.Sandbox.Skipped)
 		}
 	}
 
@@ -1911,6 +1912,22 @@ var userConfigPath string
 func loadOptions(o config.Options) config.Options {
 	o.UserConfigPath = userConfigPath
 	return o
+}
+
+// warnSkippedWriteRoots tells the user about explicit allow_write paths that
+// had no directory to anchor a Landlock rule to at startup.
+//
+// An explicit grant that does not exist at startup gets no rule, and Landlock
+// is monotonic: creating the directory later in the session will not make it
+// writable. A warning, not an error, so a config naming a removable drive or
+// an NFS mount that is not always present still starts the session — a hard
+// refusal would push people to turn the sandbox off entirely, which is worse.
+// Derived paths (state, caches) are skipped silently and are not in this list.
+func warnSkippedWriteRoots(skipped []string) {
+	for _, p := range skipped {
+		noticeWith(fmt.Sprintf("allow_write path %s does not exist, so it is not writable this session.", p),
+			"Create it and restart Strument to grant it. Derived paths (state, caches) are skipped silently.")
+	}
 }
 
 // missingPaths reports which of want the sandbox did not grant.

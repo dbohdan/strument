@@ -331,11 +331,15 @@ two enforcement points**, not one policy that makes them equivalent.
    tested.
 3. **Grant lifecycle, remaining.** `/undo` now refuses a destination whose
    symlink was retargeted or whose `allow_write` grant was revoked
-   (`destinationForUndo`), without discarding the undo record. Still open: a
-   root that is *missing at startup* gets no Landlock rule; a root *replaced at
+   (`destinationForUndo`), without discarding the undo record. A root *missing
+   at startup* gets no Landlock rule (it is monotonic); it is now reported with
+   a startup warning — deliberately not a hard error, so a config naming a
+   removable drive or NFS mount still starts — and the remedy (create it and
+   restart) is documented in `doc/config.md`. Still open: a root *replaced at
    the same canonical pathname* after startup is accepted by string membership
-   with Landlock off. These are the frozen-string-vs-object cases. `/sandbox`
-   was checked and needs no change: `policy.Granted()` is called **once** at
+   with Landlock off. That is the remaining frozen-string-vs-object case.
+   `/sandbox` was checked and needs no change: `policy.Granted()` is called
+   **once** at
    startup (`cmd/strument/main.go`), its slice is stored in `Sandbox.Writable`,
    and `/sandbox` prints that stored slice — there is no fresh stat at display
    time. `TestGrantedMatchesTheRules` pins that `Granted()` agrees with the

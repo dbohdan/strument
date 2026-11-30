@@ -1453,9 +1453,17 @@ other derived directories (state, caches, `.git`) are not. Read access and the
 read tools are unchanged.
 
 Paths must be absolute — a relative one would depend on where Strument was
-started, which is not a property a security decision should have. A path that
-does not exist is skipped rather than failing the load, so a list can name a
-cache directory that is not there yet.
+started, which is not a property a security decision should have. **Create an
+`allow_write` directory before starting Strument.** Landlock anchors a rule to
+the path's inode when the sandbox is installed, and is monotonic: a path that
+does not exist at startup gets no rule, and creating it later in the session
+does not make it writable. Strument warns at startup when a named path is
+missing (it does not refuse to start — a config naming a removable drive or an
+NFS mount may be used on machines where it is absent), and `/sandbox` lists
+what was skipped. The sandbox's *derived* paths (state directory, toolchain
+caches) are skipped silently when absent; that tolerance does not extend to an
+explicit grant. Where Landlock is off, the tool-layer boundary is a path check
+and a directory created later is writable.
 
 Reach for this when a denial names a path outside the derived set. The two
 common cases are a toolchain that has never run on this machine, so its cache
