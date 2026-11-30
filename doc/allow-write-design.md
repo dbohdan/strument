@@ -1,7 +1,7 @@
 # Design note: `allow_write` — one grant, two enforcement points
 
-**Status: draft, not implemented. Reviewed by Sol; the critique and the changes
-it prompted are at the end.** Written after a session in which the model had to
+**Status: draft, not implemented. Reviewed by Sol twice; both reviews and the
+changes they prompted are at the end.** Written after a session in which the model had to
 copy raw experiment records into `dbohdan/experimental-data`. Adding that
 directory to `sandbox_write` let the shell write there but not the `write`,
 `edit`, or `commit` tools: those were refused with "path escapes the project
@@ -46,6 +46,118 @@ edit" (`2026-09-code-only`); the fix "matches the sandbox's own `tempDirs` rule
 rather than inventing a second list". `allow_write` is that idea generalized:
 let the user name the directory once, instead of one more special case.
 
+## The data structures today, and the shape to move to
+
+The two sides do **not** have the same shape, and that asymmetry is the deeper
+source of the friction.
+
+**Landlock is already a flat collection of equal roots.** `Policy` is:
+
+```go
+// internal/sandbox/policy.go
+type Policy struct {
+    Writable []string // roots writes are permitted under, absolute, symlink-resolved by the caller
+}
+```
+
+`DefaultWritable(projectRoot, stateDir, stateRoot, extra)` (`writable.go:43-60`)
+is only a *builder* that concatenates groups — project, state dir, state root,
+`extra` (i.e. `sandbox_write`), git dir, temp dirs, cache dirs — then dedupes.
+At enforcement (`policy_linux.go:35-48`) every entry becomes one independent
+`landlock.Rule`; there is no center, no hierarchy, no special casing of
+`projectRoot`. `projectRoot` is merely appended first. So for Landlock,
+**"multiple equal roots" is already the reality** — `sandbox_write`/`allow_write`
+entries are peers in the slice.
+
+**The file tools are hard-wired to one scalar root.** `Coder.Root string`
+(`coder.go:39`) and `Workspace.Root string` (`workspace.go:109`) each hold a
+single root; containment is `filepath.Rel(rootAbs, full)` → `EscapesRoot(rel)`
+against that one root. Extra places are not roots but **special-case branches in
+the control flow**: `UnderTempDir` returns early from `unsafePath`
+(`apply.go:86-89`), a pinned-file carve-out lives at the caller, and reads have
+an `OutsideGranted func(abs string) bool` predicate (`workspace.go:117-121`).
+That is "one center + exceptions", not a set — and the drift between the read
+and write copies of the rule has already caused two documented bugs
+(`contain.go:42`, `apply.go:32`).
+
+**Proposed shape (the brainstorm's pick).** Keep the scalar `Root string` as
+**project identity** — it is also the key for the state directory
+(`history.ProjectDir` hashes it), the git worktree root, the base for the
+`glob`/`grep` walkers, the launch dir, the session key, and the root that
+`PathInRoot`/commit use. It is not merely a write root, so making it one peer
+among many would break ~60 production references that use it for identity.
+Introduce beside it a **flat, startup-frozen set of write roots** that is the
+*only* authority for write containment; the launch project is its first member
+but has **no priority in membership** — the "natural center" is an identity fact,
+not an authorization rule. The project's write grant is *derived from* `Root` at
+startup, not configured independently, so the two cannot disagree about which
+project is in play.
+
+**Second review correction:** the first draft said "there is no `(root, rel)`
+plumbing to add: out-of-root writes already stay absolute end-to-end
+(`fullPath` leaves absolute paths untouched)". That is **wrong**. `fullPath`
+(`apply.go:248-251`) *resolves* absolute paths through `ResolveSymlinks`; and
+`committablePaths` (`commit.go:190`) drops **every** absolute key — so simply
+canonicalizing all write keys to absolute would silently drop an in-repo file
+written by absolute path (allowed today, `apply.go:100-124`) from the commit.
+The plan, the rollback map and the snapshot are keyed by the path *as spelled*,
+so two aliases to one file can be planned as independent edits against the
+original contents and the second can overwrite the first; rollback re-calls
+`fullPath`, so it need not address the destination actually written. What is
+needed is a **write-authorization contract**: one canonical destination for the
+whole write pipeline (plan → write → snapshot → undo), with the *display* path
+and the *repo-relative git name* derived separately. This is real plumbing, and
+the note no longer claims otherwise.
+
+**Shared primitive, separate policies (a correction to the first draft).** The
+first draft spoke of "one shared path-authorization component" for reads and
+writes; that is too glib, and the implementation sketch below still wired the
+write set into `contain()` — which would turn a write grant into a read grant
+and stop external reads from asking. Fixed: `contain()`'s read policy is left
+unchanged. `EscapesRoot`, `ResolveSymlinks`, `UnderGitDir` and `UnderTempDir`
+are already shared and must stay shared — they are pure path predicates with no
+read/write semantics. But the two sides **must keep separate policies for a
+non-contained path**:
+- **Reads ask.** `contain()` funnels an out-of-root path into `w.outside` → an
+  `OutsideError` → `askOutside` (`outside.go:11-18`), a prompt the user can
+  grant per file or directory for the run. The design reason is explicit:
+  refusing out-of-root reads pushed the model to `cat` through the shell gate.
+- **Writes refuse.** `unsafePath` returns "path escapes the project root", and
+  edits are deliberately never prompted (`apply.go:178-188`): "a confirmation
+  that always appears is not a safety feature — it teaches the user to answer
+  yes without reading it".
+
+A merged read/write containment function would have to either start prompting
+for edits (the anti-pattern) or start refusing reads (the `cat` regression). The
+hard refusals also differ in reaction: secret-shaped paths are *refused before
+asking* on the read side (`contain.go:146`), *skipped* by `grep` (`grep.go:176`),
+and *refused with a note* on the write side (`apply.go:65-69`). So the shape is:
+
+```
+Locate(abs) -> inside a write root?          (shared lexical primitive)
+  ├─ hard refusal (.git / secret)  -> caller decides: ask | refuse | skip
+  └─ outside all roots             -> caller decides: ask (read) | refuse/grant (write)
+```
+
+The read side has further internal distinctions a single function would flatten:
+`contain()` routes *lexical* out-of-root to `w.outside()` (ask) but *symlink
+escape* branches refuse directly (`contain.go:94-96`, `116-118`); and `read`/`ls`
+reach temp paths while `glob`/`grep` deliberately stay project-only walkers
+(`contain.go:29-33`). Preserve all of that: "one equal root set" is a
+**write-authorization** model, and `contain()` keeps its own policy over the
+shared lexical helpers.
+
+**Equal roots, precisely.** Membership is a union independent of list order —
+a nested grant does not narrow a broader one. But "equal" applies only to
+**eligible directory grants**: a pinned file is an exact-file grant, not a
+subtree; temp authorization has an absolute-input condition that a normalized
+`Locate(abs)` cannot recover; and `writeAtomically` creates a temp sibling and
+renames over the destination, which needs parent-directory rights — a Landlock
+*file* rule is not enough. Do not fix that by implicitly granting parents. For
+overlapping roots, `Locate` may return a deterministic label (e.g. deepest
+match) for display, but that label must not determine identity, git scope, or
+authorization.
+
 ## Proposal
 
 Introduce **`allow_write`**: a list of absolute paths the user explicitly
@@ -53,9 +165,10 @@ authorizes as extra writable roots. It is **one configuration input consumed by
 two enforcement points**, not one policy that makes them equivalent.
 
 ```
-                    user's explicit extra roots
-                       ├── file-tool authorization (unsafePath)
-                       └── Landlock policy construction (DefaultWritable)
+   explicit DIRECTORY grants (flat, equal; launch project = identity center)
+        ├── file-tool write authorization (unsafePath) — directory grants only
+        └── Landlock Policy.Writable (DefaultWritable) — explicit grants added
+   exact-file pins, temp input form: explicit grant KINDS, handled separately
 ```
 
 - **Share the explicit grants, not Landlock's effective writable set.** Sol:
@@ -64,10 +177,11 @@ two enforcement points**, not one policy that makes them equivalent.
   — operational grants the process needs, not destinations appropriate for
   unprompted model edits. Handing file tools that whole list would expose
   transcript/undo state, trust records, and executables under cache `bin/`, and
-  would conflict with the `.git` refusal. File tools receive
-  *project root + temp + deliberate pinned file + the explicit extra roots*,
-  each still subject to the hard refusals. Landlock receives its own derived
-  set *plus* the explicit roots.
+  would conflict with the `.git` refusal. File tools receive the `RootSet`
+  (*launch project + temp + deliberate pinned file + explicit roots*, equal in
+  membership), each still subject to the hard refusals. Landlock receives its
+  own derived set *plus* the explicit roots; its `Policy.Writable` is built
+  from, but is not the same object as, the tool layer's `RootSet`.
 - **`sandbox_write` becomes a deprecated alias**, not a removal. Its value is
   folded into the same logical value. This matters for scope: 13+ experiment
   write-ups name `sandbox_write`; `inspect.go` classifies `hasSandboxWrite`;
@@ -124,12 +238,20 @@ two enforcement points**, not one policy that makes them equivalent.
   each tool call could move the grant to a different location without another
   trust decision. Freeze the resolved extra roots at startup and use one
   canonical authorized destination throughout planning, writing and snapshot
-  recording. Document the residual ancestor race: `unsafePath` resolves a name,
-  then `fullPath`/`writeAtomically` resolve it again and open by pathname
-  (`apply.go:225-234`), so a concurrent symlink change between them is a
-  pre-existing limitation that widened grants make more consequential. A
-  kernel-grade fix would need directory-handle operations, not another string
-  comparison.
+  recording. **A frozen string is not a frozen filesystem object (second
+  review):** if the launch path is a symlink retargeted after startup, a walker
+  using `Workspace.Root` follows the new target while the frozen grant and
+  Landlock still refer to the old one; if a directory is replaced *at the same
+  canonical pathname*, string membership accepts the replacement that the old
+  Landlock rule does not cover — and with Landlock off there is nothing to catch
+  it. Specify what happens for missing, replaced, and retargeted roots, and
+  validate `ResolveSymlinks` as an authorizer (it backs up on any
+  `EvalSymlinks` error, not only a nonexistent leaf). Document the residual
+  ancestor race: `unsafePath` resolves a name, then `fullPath`/`writeAtomically`
+  resolve it again and open by pathname (`apply.go:225-234`), so a concurrent
+  symlink change between them is a pre-existing limitation that widened grants
+  make more consequential. A kernel-grade fix would need directory-handle
+  operations, not another string comparison.
 - **Reload (Sol #8): startup-only for a first version.** Landlock rules cannot
   enlarge permissions mid-session, while the tool layer reads config at call
   time — honoring a new root for edits but not for commands recreates the exact
@@ -170,13 +292,29 @@ two enforcement points**, not one policy that makes them equivalent.
    wrong.
 2. **Naming.** `allow_write` reads as a verb phrase; `writable` or
    `write_paths` are alternatives. The name must not promise a sandbox.
-3. **Is the temp grant folded in or kept as a special case?** Folding it in
-   gives one rule (recommended), but temp is conventional and can itself hold
+3. **Is the temp grant folded in or kept as a special case?** The brainstorm's
+   pick folds temp and pinned files into the `RootSet` as members, dissolving
+   the special-case branches; but temp is conventional and can itself hold
    other working trees — a narrow user-selected directory may be safer than
    all of `/tmp` (Sol #11). Keep the absolute-only traversal rule unless the
    change is explicit and tested.
 4. **Deprecation timeline** for `sandbox_write`, and whether an existing trust
    grant needs re-acknowledgment when its meaning widens.
+5. **Grant lifecycle (the more important question, second review).** Which
+   grants stay active when their targets are missing, replaced, or retargeted
+   after startup, and can `/undo` still restore after a grant is revoked? This
+   matters more than how paths are labelled, because it decides whether a frozen
+   string can silently authorize a different object. Related: `Policy.Granted()`
+   stats paths at call time (`policy.go:28-36`), so `/sandbox` could report a
+   directory that appeared after startup as granted — verify the display uses
+   the installed set, not a fresh stat.
+6. **Display names for out-of-root files.** Diffs, tool result lines and
+   `/diff` currently show a path relative to *the* project root; an absolute
+   out-of-root path flows through `fullPath` (which resolves it). Decide whether
+   results show it absolute (sensible first version), or relative to its matched
+   root with a marker, and how `committablePaths`/`GitIgnored` treat an absolute
+   external path. Without this, "multiple equal roots" is invisible at the
+   review surface — the very thing the feature is about.
 
 ## Implementation sketch (not started)
 
@@ -185,13 +323,15 @@ two enforcement points**, not one policy that makes them equivalent.
 | Add `AllowWrite`, parse `allow_write`, alias `sandbox_write` (per-layer union) | `internal/config/load.go`, `types.go` |
 | Merge-block arm + classification + `projectKeyOrder` + honest trust detail | `internal/config/load.go`, `inspect.go`, `internal/fixture/projectkeys_test.go` |
 | Feed explicit roots to `DefaultWritable` (not its whole derived set to tools) | `cmd/strument/main.go` |
-| Shared path-authorization component: canonical destination, hard refusals on raw+resolved names, explicit grant provenance; wire into `unsafePath`/`allowedToEdit` | `internal/coder/apply.go`, `internal/workspace` |
+| Define the write-authorization contract: canonical destination for plan→write→snapshot→undo, display path and repo-relative git name derived separately; existing, canonical directory grants active at startup; pins/temp as explicit grant kinds | `internal/coder/apply.go`, `internal/workspace` |
+| Wire the write set into `unsafePath` (writes: refuse, hard refusals on raw+resolved names first). **Leave `contain()`'s read policy unchanged** — do not wire the write set into reads | `internal/coder/apply.go` |
+| Feed only explicit directory grants into Landlock's separate policy; specify behavior for missing/replaced/retargeted roots, and undo after revocation | `internal/sandbox`, `cmd/strument/main.go` |
 | Freeze active grants at startup; refusal text and `/sandbox` output | `cmd/strument/main.go`, `internal/repl/commands.go` |
 | Audit/test snapshot + undo + commit behavior for out-of-root paths | `internal/coder/commit.go`, `snapshot.go`, tests |
 | Docs | `doc/config.md`, `doc/security.md`, `AGENTS.md`, reload section |
 | Tests | containment (allow, refuse, symlink escape/retarget, `.git`, secret-shaped, pinned-file), reload asymmetry, snapshot/undo lifecycle, alias merge per layer, guard test |
 
-## Sol's critique
+## First Sol review (before the RootSet revision)
 
 Consulted with `doc/allow-write-design.md` plus `apply.go`, `load.go`,
 `inspect.go`, `writable.go`, `projectkeys_test.go`, `config.md` and `AGENTS.md`.
@@ -240,3 +380,68 @@ snapshot correctness as a release gate. Sol noted it could not verify the tool
 authorization callers, workspace helpers, commit/snapshot/undo code, and
 startup/reload wiring from the files supplied — those are exactly the pieces the
 implementation sketch flags for audit.
+
+## Second Sol review (after the RootSet revision)
+
+Consulted with the revised note plus `policy.go`, `writable.go`,
+`policy_linux.go`, `contain.go`, `workspace.go`, `apply.go`, `outside.go` and
+`commit.go`. Verdict: **the revision improves the architecture, but is not
+ready to implement as written** — keep scalar project `Root`, share explicit
+write grants (not effective policies), keep read and write authorization
+separate. The new blocker is that the sketch asked `RootSet.Locate` to stand in
+for several different things: an exact-file grant, an inode-backed Landlock
+rule, and the identity of a destination across plan → write → commit → undo.
+All findings verified against the code and folded in above.
+
+1. **Landlock "no center" is accurate, but entries are not interchangeable.**
+   `DefaultWritable` adds the project first and `rules()` gives it no special
+   treatment; ordering/dedupe confer no precedence. But filesystem ancestry
+   matters (a nested grant does not narrow a broader one), `writeRule` treats
+   directories and non-directories differently, missing entries get no rule,
+   and `Granted()` stats at call time — so `/sandbox` could report a directory
+   that appeared after startup as granted.
+2. **Identity/authority split is sound; the new drift is pathname vs object.**
+   Derive the project's write grant from `Root` at startup (done above). A
+   retargeted launch symlink, or a directory replaced at the same canonical
+   pathname, can make a frozen string authorize a different object; with
+   Landlock off nothing catches it. "Natural center" is honest for identity,
+   not a reason for first-match priority in write membership.
+3. **"No `(root, rel)` plumbing" was false** — the biggest correction.
+   `fullPath` *resolves* absolutes (`apply.go:248-251`), plan/backups key on the
+   spelled path so two aliases can overwrite each other, rollback re-calls
+   `fullPath`, and `committablePaths` drops every absolute key
+   (`commit.go:190`). Use one canonical destination for the write pipeline,
+   with display and repo-relative git names derived separately.
+4. **Share lexical helpers, not read/write membership.** One `EscapesRoot` is
+   right, but the sketch wiring `RootSet.Locate` into `contain()` would have
+   stopped external reads from asking — a write grant must not become a read
+   grant. `contain()` also refuses symlink escapes directly while routing
+   lexical out-of-root to `outside()`; preserve that. Capture the original
+   spelling before normalization, check raw and resolved names, and do not
+   treat `ResolveSymlinks` as a strict authorizer (it backs up on any error).
+5. **"Equal roots" applies only to eligible directory grants.** Pins are
+   exact-file grants, temp has an absolute-input condition, and
+   `writeAtomically` needs parent-directory rights (a Landlock file rule is
+   insufficient); do not implicitly grant parents. Overlapping roots: union,
+   order-independent; a deterministic display label (deepest match) must not
+   decide identity, git scope, or authorization.
+6. **Two first-review guardrails were weakened**: "RootSet builds Landlock"
+   read as if pins fed Landlock (diagram fixed: explicit *directory* grants
+   only), and read wiring risked a write→read grant (fixed). The original
+   release gates stand: choose the project authority rule, decide legacy
+   `sandbox_write` trust renewal, verify pin authorization and the external
+   snapshot/undo lifecycle.
+
+**Recommended change (adopted as the write-authorization contract):** for v1,
+make new dual-consumer grants *existing, canonical directories activated at
+startup*; keep exact-file pins and temp input eligibility explicit; decide
+legacy file-entry compatibility without widening grants to parents.
+Authorization produces one canonical destination for the write pipeline, with
+display and git paths derived separately. Feed only explicit directory grants
+into Landlock's separate policy, leave read containment unchanged, and specify
+behavior for missing/replaced/retargeted roots and undo after revocation. This
+contract matters more than how overlapping roots are labelled in a diff.
+
+Sol could not verify config/trust code, edit and pin call sites,
+snapshot/undo/diff code, or startup/reload wiring from the files supplied —
+those remain the implementation sketch's audit targets.
