@@ -3,8 +3,8 @@
 **Status: decided and implemented (Stages 1 and 2).** See
 [Implementation status](#implementation-status). Reviewed by Sol (twice on the
 design, once on the implementation scope); the review history is at the end.
-Written after a session in which the
-model had to copy raw experiment records into `dbohdan/experimental-data`.
+Written after a session in which the model had to copy raw experiment records
+into `dbohdan/experimental-data`.
 Adding that directory to `sandbox_write` let the shell write there but not the
 `write`, `edit`, or `commit` tools: those were refused with "path escapes the
 project root", so every file had to be written through `bash` heredocs instead.
@@ -334,8 +334,14 @@ two enforcement points**, not one policy that makes them equivalent.
    (`destinationForUndo`), without discarding the undo record. Still open: a
    root that is *missing at startup* gets no Landlock rule; a root *replaced at
    the same canonical pathname* after startup is accepted by string membership
-   with Landlock off; and `/sandbox` should use the installed set rather than
-   `Granted()`'s fresh stat. These are the frozen-string-vs-object cases.
+   with Landlock off. These are the frozen-string-vs-object cases. `/sandbox`
+   was checked and needs no change: `policy.Granted()` is called **once** at
+   startup (`cmd/strument/main.go`), its slice is stored in `Sandbox.Writable`,
+   and `/sandbox` prints that stored slice — there is no fresh stat at display
+   time. `TestGrantedMatchesTheRules` pins that `Granted()` agrees with the
+   rules `writeRule` actually installed (both reject paths that do not exist).
+   The third review raised the fresh-stat possibility without the callers;
+   reading them resolved it.
 4. **Display names for out-of-root files.** Canonicalization means tool result
    lines show the *resolved* absolute path: a live turn writing to
    `~/.local/state/strument/grant/s2.txt` reported the symlink-resolved
@@ -362,10 +368,11 @@ two enforcement points**, not one policy that makes them equivalent.
 
 ## Review history
 
-Consulted with Sol twice with the running code. Both reviews' findings were
-verified against `apply.go`, `load.go`, `inspect.go`, `writable.go`, `policy.go`,
-`policy_linux.go`, `contain.go`, `workspace.go`, `outside.go`, `commit.go`, and
-`projectkeys_test.go`, and folded into the decisions above.
+Consulted with Sol three times with the running code. Every review's findings
+were verified against `apply.go`, `load.go`, `inspect.go`, `writable.go`,
+`policy.go`, `policy_linux.go`, `contain.go`, `workspace.go`, `outside.go`,
+`commit.go`, `snapshot.go`, `tools.go`, and `projectkeys_test.go`, and folded
+into the decisions above.
 
 **First review** (before the RootSet revision) — verdict: sound goal, not ready
 as written. Its corrections, all retained: (1) "project replacement is a
@@ -393,6 +400,33 @@ have turned a write grant into a read grant; (5) "equal roots" applies only to
 eligible directory grants (pins are exact-file, temp has an absolute-input
 condition, `writeAtomically` needs parent rights); (6) two first-review
 guardrails had been weakened and were restored.
+
+**Third review (implementation scope, before Stage 1)** — verdict: implement v1
+without a `RootSet` type, but **do not ship it with the write pipeline
+unchanged**; a broad refactor isn't needed, but one authorized destination must
+be carried through planning, writing, rollback and undo. Its caveats, all
+addressed by Stage 2 unless noted: (1) `tempdir_test.go` proves one absolute
+spelling reaches the right file, not `/undo`, alias composition, or
+retargeting — authorize the original input, use the canonical destination as
+the batch and snapshot key, don't re-resolve on undo, and revalidate undo
+against current authority, refusing a changed destination or revoked grant
+without discarding the undo record; (2) a slice and a loop are enough, feed both
+sides the same eligible canonical directories (not raw `cfg.AllowWrite`), and
+define what happens for missing/replaced roots; (3) the per-layer alias merge
+is sound, the guard test won't catch a lost empty-list presence flag —
+regression case user `sandbox_write = [A]`, trusted project `allow_write = []`
+must yield an empty effective list; (4) ship disclosure with enforcement, say
+file tools edit **without asking**, Landlock-when-active, and that the project
+list replaces and can widen; verify `TrustFiles` records the bytes it inspected;
+(5) two release tests — two aliases compose and a later alias retarget cannot
+redirect undo; a mixed repo/external edit commits only the repo file and
+external undo survives save/restart, with the temp grant unable to make the
+test pass with `allow_write` disabled. Sol could not verify snapshot/undo and
+startup/reload implementations from the files supplied; those were the audit
+targets Stage 2 then read. Its worry that `/sandbox` might re-stat at display
+time was checked against the callers and does not apply — see
+[Open questions](#open-questions-implementation-not-decisions) item 3. The
+residual frozen-string-vs-object and pathname race cases remain there too.
 
 **Decisions made after the reviews**, on the maintainer's external context:
 trusted project replacement rather than a user ceiling; no config versioning or
