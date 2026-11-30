@@ -291,3 +291,49 @@ func TestInspectFindsBothConfigForms(t *testing.T) {
 		})
 	}
 }
+
+// The trust disclosure is the security gate for allow_write: it must say the
+// file tools edit these paths WITHOUT ASKING (edits are never prompted), that
+// Landlock is extended only when active, and that the project list replaces
+// the user's. The old wording said "the model's commands may also write",
+// which was true when the key fed only the sandbox and would hide the new
+// capability. A long list must not be silently truncated.
+func TestInspectAllowWriteDisclosureNamesUnpromptedEdits(t *testing.T) {
+	p1, p2, p3, p4, p5, p6 := "/srv/a", "/srv/b", "/srv/c", "/srv/d", "/srv/e", "/srv/f"
+	insp := inspect(t, "allow_write = [\""+p1+"\", \""+p2+"\", \""+p3+"\", \""+
+		p4+"\", \""+p5+"\", \""+p6+"\"]\n", nil)
+	var detail string
+	for _, c := range insp.Capabilities {
+		if c.Key == "allow_write" {
+			detail = c.Detail
+		}
+	}
+	for _, want := range []string{
+		"file tools and commands", "without asking", "Landlock when active",
+		"replaces the user's list and can widen it",
+		p1, p2, p3, p4, "and 2 more",
+	} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("disclosure missing %q: %s", want, detail)
+		}
+	}
+	if strings.Contains(detail, p5) || strings.Contains(detail, p6) {
+		t.Errorf("paths beyond the shown cap were printed (and no count): %s", detail)
+	}
+}
+
+// The deprecated spelling produces the same disclosure as the new one.
+func TestInspectSandboxWriteAliasDisclosure(t *testing.T) {
+	for _, key := range []string{"allow_write", "sandbox_write"} {
+		insp := inspect(t, key+" = [\"/srv/data\"]\n", nil)
+		found := false
+		for _, c := range insp.Capabilities {
+			if c.Key == "allow_write" && strings.Contains(c.Detail, "without asking") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s did not produce the allow_write disclosure", key)
+		}
+	}
+}

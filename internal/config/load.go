@@ -1120,25 +1120,41 @@ func execConfigThread(path string, src []byte, env envResolver, root string,
 		out.sandboxVal = name
 	}
 
-	if wv, ok := globals["sandbox_write"]; ok {
+	// `allow_write` is the current name; `sandbox_write` is a deprecated
+	// alias. Both spellings in one file union into a single logical value, and
+	// either one setting it marks the value as present — so an empty list in a
+	// project config is a real replacement, not "no value" that inherits the
+	// user's list. They are never merged independently across the user and
+	// project layers: the whole-value merge below decides between the two.
+	var writePaths []string
+	writeSet := false
+	for _, key := range []string{"allow_write", "sandbox_write"} {
+		wv, ok := globals[key]
+		if !ok {
+			continue
+		}
 		list, ok := wv.(*starlark.List)
 		if !ok {
-			return nil, fmt.Errorf("%s: `sandbox_write` must be a list of paths, got %s", path, wv.Type())
+			return nil, fmt.Errorf("%s: `%s` must be a list of paths, got %s", path, key, wv.Type())
 		}
-		paths := make([]string, 0, list.Len())
 		for i := range list.Len() {
 			str, ok := starlark.AsString(list.Index(i))
 			if !ok {
-				return nil, fmt.Errorf("%s: `sandbox_write`[%d] must be a string, got %s", path, i, list.Index(i).Type())
+				return nil, fmt.Errorf("%s: `%s`[%d] must be a string, got %s", path, key, i, list.Index(i).Type())
 			}
 			if !filepath.IsAbs(str) {
 				return nil, fmt.Errorf(
-					"%s: `sandbox_write`[%d] must be an absolute path, got %q — a relative path would depend on where Strument was started", path, i, str)
+					"%s: `%s`[%d] must be an absolute path, got %q — a relative path would depend on where Strument was started", path, key, i, str)
 			}
-			paths = append(paths, str)
+			if !slices.Contains(writePaths, str) {
+				writePaths = append(writePaths, str)
+			}
 		}
+		writeSet = true
+	}
+	if writeSet {
 		out.hasSandboxWrite = true
-		out.sandboxWriteVal = paths
+		out.sandboxWriteVal = writePaths
 	}
 
 	if st, ok := globals["shell_timeout"]; ok {

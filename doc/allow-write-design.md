@@ -1,11 +1,38 @@
 # Design note: `allow_write` — one grant, two enforcement points
 
-**Status: decided, ready to implement. Not yet implemented.** Reviewed by Sol
-twice; the review history is at the end. Written after a session in which the
+**Status: decided. Stage 1 implemented; Stage 2 (write-pipeline
+canonicalization) not yet.** See [Implementation status](#implementation-status).
+Reviewed by Sol (twice on the design, once on the implementation scope); the
+review history is at the end. Written after a session in which the
 model had to copy raw experiment records into `dbohdan/experimental-data`.
 Adding that directory to `sandbox_write` let the shell write there but not the
 `write`, `edit`, or `commit` tools: those were refused with "path escapes the
 project root", so every file had to be written through `bash` heredocs instead.
+
+## Implementation status
+
+**Stage 1 (implemented):** the `allow_write` config key with `sandbox_write` as
+a deprecated alias (per-file union, whole-value project replacement); honest
+trust disclosure ("file tools and commands may edit these paths without
+asking"); Landlock wiring; `Coder.WriteRoots` frozen at startup and consulted by
+`unsafePath` with hard refusals on raw and resolved names; `contain()`'s read
+policy unchanged; docs and tests. It reuses the **existing absolute-path write
+pipeline** — an external file is written, snapshotted for `/undo`, and dropped
+from the turn's git commit, exactly as a temp write is today
+(`tempdir_test.go` proves that flow). No new `RootSet` type was needed.
+
+**Stage 2 (not implemented, the release gate Sol named):** the
+write-authorization contract's canonical-destination handling. The plan,
+rollback map and snapshot key on the path *as spelled*; two aliases to one file
+in a single batch can be planned as independent edits and the second overwrite
+the first; rollback and `/undo` re-resolve through `fullPath`, so a retargeted
+symlink or a revoked grant can redirect a restore. Sol's two release tests —
+(a) two aliases compose and a later alias retarget cannot redirect undo, (b) a
+mixed repo/external edit commits only the repo file and external undo survives
+save/restart with the temp grant disabled — are **not yet written**. Until this
+lands, do not claim the whole feature is done: alias collisions and undo after
+revocation are pre-existing bugs in the absolute-path path, but `allow_write`
+gives them much wider exposure by making arbitrary user-named roots writable.
 
 ## The problem: two policies, one setting
 

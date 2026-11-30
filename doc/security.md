@@ -86,7 +86,16 @@ The policy has two main rules:
 - **Write only under a derived list of paths** — the project, the session's
   state directory and the global state root it sits under (so the trust store
   and the per-provider usage ledgers are writable), a temporary directory, the
-  detected toolchain cache directories, and whatever `sandbox_write` adds.
+  detected toolchain cache directories, and whatever `allow_write` (formerly
+  `sandbox_write`) adds.
+
+`allow_write` also widens the harness's own `edit`/`write` tools, which are
+otherwise confined to the project root and the temp directory. **Edits are not
+prompted**, so a path granted here is editable by the model without asking;
+`strument trust` says so before recording a project config that sets it. Only
+the named paths are added to the file tools' set, not the sandbox's other
+derived directories. Where Landlock is off (macOS, Android, or `sandbox = ""`),
+this tool-layer boundary is the only one, and `allow_write` still applies.
 
 `/sandbox` in the REPL prints the effective list for the current session.
 [`doc/config.md`](config.md#language-support) documents where the cache paths
@@ -201,7 +210,7 @@ writable, while `~/go/bin` is not.
 Only existing cache directories can be granted access. If a toolchain has never
 run on the machine, its cache directory may not exist, and its first run inside
 the sandbox may fail when creating it. Create the directory before starting the
-session, or add its existing path to `sandbox_write`.
+session, or add its existing path to `allow_write`.
 
 ### `/tmp` is writable even when `TMPDIR` points elsewhere
 

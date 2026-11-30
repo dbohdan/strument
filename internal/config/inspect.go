@@ -371,13 +371,30 @@ var projectKeys = map[string]projectKey{
 		},
 	},
 	"hasSandboxWrite": {
-		name: "sandbox_write",
+		name: "allow_write",
 		set:  func(g *fileGlobals) bool { return g.hasSandboxWrite },
 		detail: func(g *fileGlobals, red func(string) string) string {
 			if len(g.sandboxWriteVal) == 0 {
-				return "the sandbox may write nothing beyond the project"
+				return "no extra writable paths: the project is all the file tools and commands may write"
 			}
-			return "the model's commands may also write: " + red(strings.Join(g.sandboxWriteVal, ", "))
+			// The list goes through promptField, which collapses whitespace and
+			// truncates at 300 runes. Cap it here so the truncation cannot
+			// silently hide a granted path: name every one, or say how many
+			// were left out.
+			const shown = 4
+			paths := g.sandboxWriteVal
+			rest := ""
+			if len(paths) > shown {
+				rest = fmt.Sprintf(" … and %d more", len(paths)-shown)
+				paths = paths[:shown]
+			}
+			redacted := make([]string, len(paths))
+			for i, p := range paths {
+				redacted[i] = red(p)
+			}
+			return "file tools and commands may edit these paths without asking" +
+				" (also Landlock when active; replaces the user's list and can widen it): " +
+				strings.Join(redacted, ", ") + rest
 		},
 	},
 	"hasShellTimeout": {

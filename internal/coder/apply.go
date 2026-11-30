@@ -45,9 +45,37 @@ func (d diskReader) ReadFile(rel string) (string, bool) {
 	return string(data), true
 }
 
+// underWriteRoot reports whether abs falls under one of the session's extra
+// writable roots (allow_write). The resolved target decides: a link inside a
+// granted root pointing outside it must not widen the grant. The .git and
+// secret-shaped refusals have already run on the caller's spelling in
+// unsafePath; .git is repeated on the resolved name here, because a path that
+// resolves to .git/config through an innocuously named link has no .git
+// segment in the raw string.
+func (c *Coder) underWriteRoot(abs string) bool {
+	// Compare the RESOLVED target against the resolved root, not the caller's
+	// spelling: a link inside a granted root pointing outside it has an
+	// innocuous raw spelling that filepath.Rel would call contained. The raw
+	// .git/secret refusals already ran in unsafePath; repeat .git on the
+	// resolved name, which can carry a .git segment the raw one did not.
+	resolved := workspace.ResolveSymlinks(filepath.Clean(filepath.FromSlash(abs)))
+	if workspace.UnderGitDir(filepath.ToSlash(resolved)) {
+		return false
+	}
+	for _, root := range c.WriteRoots {
+		r := workspace.ResolveSymlinks(root)
+		rel, err := filepath.Rel(r, resolved)
+		if err == nil && !workspace.EscapesRoot(rel) {
+			return true
+		}
+	}
+	return false
+}
+
 // unsafePath rejects absolute paths, traversal outside the root, and
 // symlink escapes — except for files the user explicitly added to the chat,
-// which are sanctioned targets wherever they live.
+// which are sanctioned targets wherever they live, and absolute paths under
+// an allow_write root (checked by underWriteRoot).
 func (c *Coder) unsafePath(rel string) string {
 	if rel == "" {
 		return "empty path"
@@ -84,7 +112,16 @@ func (c *Coder) unsafePath(rel string) string {
 	// The raw .git check above stays first, so a temp path that resolves
 	// inside a cloned repository's .git is still refused.
 	if filepath.IsAbs(rel) || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "\\") {
-		if workspace.UnderTempDir(filepath.Clean(filepath.FromSlash(rel))) {
+		clean := filepath.Clean(filepath.FromSlash(rel))
+		if workspace.UnderTempDir(clean) {
+			return ""
+		}
+		// allow_write roots are peers of the project root for the write
+		// decision. The raw .git/secret refusals above ran on rel; the
+		// helper repeats them on the resolved target, and refuses a link
+		// escaping a granted root. Relative paths never reach this branch,
+		// so "../.." cannot be used to climb into a granted root.
+		if c.underWriteRoot(clean) {
 			return ""
 		}
 	}

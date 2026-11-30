@@ -677,10 +677,12 @@ func cmdReload(_ context.Context, r *REPL, _ string) string {
 	// The one thing a reload genuinely cannot change, said rather than left to
 	// be discovered: Landlock is applied to the process at startup and its
 	// rules only ever add, so a session cannot widen or drop its own sandbox.
+	// allow_write / sandbox_write is frozen for the file tools too, whether or
+	// not Landlock is active, so a change needs a restart on every platform.
 	if wasActive := r.coder.Sandbox.Active; wasActive != (cfg.Sandbox != "") {
 		r.out.Warningf("The `sandbox` setting changed. Restart Strument to apply it; this run's sandbox is unchanged.")
-	} else if wasActive && prev != nil && !slices.Equal(prev.SandboxWrite, cfg.SandboxWrite) {
-		r.out.Warningf("The `sandbox_write` setting changed. Restart Strument to apply it; this run's sandbox is unchanged.")
+	} else if prev != nil && !slices.Equal(prev.SandboxWrite, cfg.SandboxWrite) {
+		r.out.Warningf("The `allow_write`/`sandbox_write` setting changed. Restart Strument to apply it; this run's writable paths are unchanged.")
 	}
 	// env_set is applied to the process once, at startup, before anything it
 	// starts could inherit it; re-applying it mid-session would give a /run

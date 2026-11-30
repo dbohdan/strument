@@ -276,6 +276,12 @@ func (c *chatCmd) Run() error {
 	// The cost of that choice, documented rather than hidden: /run is confined
 	// too, even though the user typed it, because there is no way to hold back
 	// a right and hand it out later.
+	// The file tools get the same explicit writable roots as the sandbox, but
+	// independently of it: on macOS/Android (and with sandbox = "") Landlock
+	// never runs, so this is the only write boundary that widens. Frozen here
+	// for the session — /reload does not change it (commands.go warns).
+	cdr.WriteRoots = slices.Clone(cfg.SandboxWrite)
+
 	cdr.Sandbox = coder.SandboxState{Required: cfg.Sandbox != ""}
 	if cfg.Sandbox == config.SandboxLandlock {
 		// The global state root is granted beside the project's directory

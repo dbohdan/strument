@@ -51,7 +51,7 @@ The loader reads these module-level variables after running your file:
 | `auto_approve` | list of strings | Optional. Prompts approved automatically, the standing form of `--yes`. See below. |
 | `approve_model` | `decision_model()` or `None` | Optional. A decision model asked before a shell command's prompt is shown; it runs commands it rates safe. Default unset. See below. |
 | `sandbox` | `"landlock"` or `""` | Optional. Confinement mechanism. Defaults to `"landlock"` on Linux and `""` (off) elsewhere. See below. |
-| `sandbox_write` | list of strings | Optional. Absolute paths the sandbox may write to on top of the derived set. See below. |
+| `allow_write` | list of strings | Optional. Absolute paths the model's commands and file tools may write to on top of the derived set (`sandbox_write` is a deprecated alias). See below. |
 | `system_prompt` | string | Optional. Replaces the built-in system prompt's instructions, verbatim. See below. |
 
 Other top-level names are not treated as settings. You can use them for helper
@@ -313,7 +313,7 @@ anything on `PATH`. `~/go/pkg` is writable; `~/go/bin` is not.
 
 If the required cache subdirectories do not exist when Strument starts, they
 cannot be included in the sandbox's writable set. Create the directories and
-restart Strument, or add the existing path to `sandbox_write`.
+restart Strument, or add the existing path to `allow_write`.
 
 ### `project_checks()`
 
@@ -1409,7 +1409,7 @@ filesystem; writing is permitted only under a derived set of paths:
 - this machine's toolchain caches — the last column of
   [Language support](#language-support) above
 - `/dev/null` and the other harmless devices, plus your terminal
-- everything in `sandbox_write`
+- everything in `allow_write` (formerly `sandbox_write`)
 
 Landlock is inherited across `fork`/`exec` and cannot be undone, so the `bash`
 tool, `check` commands, the `scraper` command, and every process they start are
@@ -1429,16 +1429,28 @@ mechanism to fall back to.
 The sandbox confines writes, not reads; it is not a confidentiality boundary.
 [`doc/security.md`](security.md) describes the policy in detail.
 
-### `sandbox_write`
+### `allow_write`
 
-Extra absolute paths the sandbox may write to:
+Extra absolute paths the model may write to:
 
 ```python
-sandbox_write = [
+allow_write = [
     "/srv/scratch",
     env("HOME", "") + "/.local/share/my-tool",
 ]
 ```
+
+`sandbox_write` is a **deprecated alias** for the same setting; the two union
+within one config file. It is kept so existing configs keep working.
+
+These paths extend both write boundaries: the Landlock sandbox for
+model-caused commands (when the sandbox is active) **and** the harness's own
+`edit`/`write` tools, which are otherwise confined to the project root and the
+platform temp directory. Unlike shell commands, **edits are never prompted**,
+so granting a path here lets the model edit files under it without asking. Only
+the paths you name are added to the file tools' writable set; the sandbox's
+other derived directories (state, caches, `.git`) are not. Read access and the
+read tools are unchanged.
 
 Paths must be absolute — a relative one would depend on where Strument was
 started, which is not a property a security decision should have. A path that
@@ -1453,10 +1465,21 @@ writes somewhere genuinely outside itself.
 Granting a directory grants everything under it, so grant the narrowest thing
 that works. In particular, do not grant a directory on your `PATH`: the derived
 set excludes those on purpose, since a writable `bin/` is a program that runs
-as you the next time you type its name.
+as you the next time you type its name. A symlink inside a granted directory
+that points outside it does not widen the grant: the resolved target decides.
 
-A project's `.strument.star` **replaces** the user's `sandbox_write` value, so
-a project can narrow the paths it permits.
+A project's `.strument.star` **replaces** the user's value — it can *widen* it
+as well as narrow it, which is why `strument trust` prints the paths and says
+what they grant before recording a decision. The value is read once at startup;
+`/reload` warns that a restart is needed rather than widening a running
+session's writes.
+
+**Stage 1 limitation.** Writes under these roots reuse the existing
+absolute-path write pipeline: an external file is written, snapshotted for
+`/undo`, and dropped from the turn's git commit. Canonical-destination handling
+for two spellings of one file in a single batch, and `/undo` after a grant is
+revoked or a symlink retargeted, is not yet implemented; see
+[`allow-write-design.md`](allow-write-design.md).
 
 ## Built-in functions
 

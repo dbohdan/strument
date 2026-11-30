@@ -39,6 +39,19 @@ type Coder struct {
 	Root  string
 	Model *config.Model
 
+	// WriteRoots are extra absolute directories the file tools may write to,
+	// beyond the project root and the platform temp directory. They come from
+	// the config's allow_write (formerly sandbox_write) at startup and are
+	// frozen for the session: Landlock rules cannot grow mid-run, so honoring
+	// a reload here would let an edit reach ground a command cannot. The
+	// project root is NOT a member — unsafePath checks it separately.
+	//
+	// Stage 1 caveat: writes under these roots reuse the existing absolute-path
+	// write pipeline. Canonical-destination handling for alias collisions and
+	// /undo after a grant is revoked is a separate, not-yet-implemented step
+	// (doc/allow-write-design.md).
+	WriteRoots []string
+
 	// Options.
 	DryRun               bool
 	Commits              bool

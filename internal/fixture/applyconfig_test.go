@@ -33,6 +33,7 @@ var (
 var allowedOutside = map[string]string{
 	"cdr.Sandbox":         "Landlock is monotonic: the writable set is fixed when the process starts",
 	"cdr.Sandbox.Skipped": "part of the same startup-only sandbox state",
+	"cdr.WriteRoots":      "startup-only like the sandbox: a reload cannot widen a running session's writes",
 	"cdr.Scrape":          "a port built around a closure, rebuilt by the REPL's ApplyEgress hook",
 }
 
