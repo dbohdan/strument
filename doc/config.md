@@ -1678,7 +1678,7 @@ request's list price. Strument shows the first where the cost would be, with
 the subscription's meter after it:
 
 ```none
-Tokens: 72.6k sent (9.5k cache write, 62.7k cache hit), 1.9k received, 62 t/s. Go: $0.24 turn, $1.87 run; 5h 9% used, resets in 2h 37m. 6 steps.
+Tokens: 72.6k sent (9.5k cache write, 62.7k cache hit), 1.9k received, 62 t/s. Go: $0.24 turn, $1.87 run; 5h 91% remaining, resets in 2h 37m. 6 steps.
 ```
 
 The two prices differ because Go charges each model at its own multiple of list
@@ -1688,7 +1688,7 @@ leaving out.
 
 The meter comes from `<base_url>/usage`, read once at the end of a turn Go
 charged: how much of the five-hour window is used, as whole percents, and when
-it resets. The week and the month are added once either is 75% used or
+it resets. The week and the month are added once either has 25% remaining or is
 exhausted. The read waits at most three seconds; past that, or on any other
 failure, the line goes without it. A response without Go's account, from Zen's
 pay-per-token endpoint or any other, keeps the cost it reports.

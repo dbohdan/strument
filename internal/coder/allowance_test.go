@@ -95,7 +95,7 @@ func TestGoSpendReplacesAZeroCost(t *testing.T) {
 	c, out, rec := billedCoder(t, billedClient{billing: goBilled(0.0131, 0.00437)}, m)
 	c.Run(context.Background(), "hi")
 	line := usageLine(out)
-	if strings.Contains(line, "Cost:") || !strings.Contains(line, "Go: $0.01 turn, $0.01 run; 5h 10% used, resets in 1h 2m.") {
+	if strings.Contains(line, "Cost:") || !strings.Contains(line, "Go: $0.01 turn, $0.01 run; 5h 90% remaining, resets in 1h 2m.") {
 		t.Errorf("first turn: %q", line)
 	}
 	c.Run(context.Background(), "again")
@@ -112,7 +112,7 @@ func TestGoSpendReplacesAZeroCost(t *testing.T) {
 func TestGoSpendOfAFreeModel(t *testing.T) {
 	c, out, rec := billedCoder(t, billedClient{billing: goBilled(0, 0)}, &meter{percent: 10})
 	c.Run(context.Background(), "hi")
-	if line := usageLine(out); !strings.Contains(line, "Go: $0.00 turn, $0.00 run; 5h 10% used") {
+	if line := usageLine(out); !strings.Contains(line, "Go: $0.00 turn, $0.00 run; 5h 90% remaining") {
 		t.Errorf("%q", line)
 	}
 	if r := lastTurn(rec); !r.GoKnown || r.GoAllowance != 0 {

@@ -132,7 +132,7 @@ func epoch(n float64) time.Time {
 // five-hour window binds first and is the only one worth a reader's glance.
 const longWindowShown = 75
 
-// Line words a reading for the usage line: "5h 23% used, resets in 3h 12m",
+// Line words a reading for the usage line: "5h 67% remaining, resets in 3h 12m",
 // with the week and the month after it when they are nearly spent or
 // exhausted. What a turn took is not read from here: the meter moves in whole
 // percents, which a turn rarely fills, and each response says what it cost the
@@ -143,7 +143,7 @@ func Line(cur Reading, now time.Time) string {
 	if r.Limited {
 		b.WriteString("5h limit reached")
 	} else {
-		b.WriteString("5h " + percent(r.Percent) + " used")
+		b.WriteString("5h " + percent(100 - r.Percent) + " remaining")
 	}
 	if in := until(r.ResetsAt, now); in != "" {
 		b.WriteString(", resets in " + in)
@@ -160,7 +160,7 @@ func Line(cur Reading, now time.Time) string {
 				b.WriteString(", resets in " + in)
 			}
 		case w.w.Percent >= longWindowShown:
-			b.WriteString("; " + w.name + " " + percent(w.w.Percent) + " used")
+			b.WriteString("; " + w.name + " " + percent(100 - w.w.Percent) + " remaining")
 		}
 	}
 	return b.String()

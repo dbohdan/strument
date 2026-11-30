@@ -78,14 +78,14 @@ func TestLine(t *testing.T) {
 		cur  Reading
 		want string
 	}{
-		{"whole percents", Reading{Rolling: win(9, 2*time.Hour+37*time.Minute)}, "5h 9% used, resets in 2h 37m"},
-		{"a fraction", Reading{Rolling: win(23.4, 40*time.Second)}, "5h 23.4% used, resets in 1m"},
+		{"whole percents", Reading{Rolling: win(9, 2*time.Hour+37*time.Minute)}, "5h 91% remaining, resets in 2h 37m"},
+		{"a fraction", Reading{Rolling: win(23.4, 40*time.Second)}, "5h 76.6% remaining, resets in 1m"},
 		{"long windows nearly spent", Reading{Rolling: win(10, time.Hour), Weekly: win(80, 50*time.Hour), Monthly: win(30, 0)},
-			"5h 10% used, resets in 1h 0m; week 80% used"},
+			"5h 90% remaining, resets in 1h 0m; week 20% remaining"},
 		{"limited", Reading{Rolling: Window{Percent: 100, Limited: true, ResetsAt: now.Add(62 * time.Minute), Known: true},
 			Monthly: Window{Percent: 100, Limited: true, ResetsAt: now.Add(9 * 24 * time.Hour), Known: true}},
 			"5h limit reached, resets in 1h 2m; month limit reached, resets in 9d 0h"},
-		{"no reset time", Reading{Rolling: Window{Percent: 5, Known: true}}, "5h 5% used"},
+		{"no reset time", Reading{Rolling: Window{Percent: 5, Known: true}}, "5h 95% remaining"},
 	} {
 		if got := Line(tc.cur, now); got != tc.want {
 			t.Errorf("%s:\n got %q\nwant %q", tc.name, got, tc.want)

@@ -15,7 +15,7 @@ import (
 // any model's price — "Cost: $0.00" after a 58k-token Kimi K3.1 Pro turn —
 // and puts what the request took from the allowance beside it, in
 // usage.opencode. The usage line shows that in the cost's place, with the
-// subscription's meter after it: "Go: $0.0131 turn, $0.42 run; 5h 10% used,
+// subscription's meter after it: "Go: $0.0131 turn, $0.42 run; 5h 90% remaining,
 // resets in 1h 2m."
 
 // goSpend is what Go charged the subscription over some sends.
