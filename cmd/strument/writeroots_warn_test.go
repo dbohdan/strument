@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -9,13 +10,20 @@ import (
 // the reason, and the remedy. It is a warning, not a load error: a config
 // naming a removable drive or an NFS mount must still start the session.
 func TestWarnSkippedWriteRoots(t *testing.T) {
+	// Platform-absolute paths: hardcoded "/mnt/flash" is not absolute on
+	// Windows, where filepath.IsAbs needs a volume. t.TempDir() is absolute
+	// everywhere, and these functions treat the paths as opaque strings.
+	base := t.TempDir()
+	flash := filepath.Join(base, "flash")
+	nfs := filepath.Join(base, "nfs")
+
 	restore := captureStderr(t)
-	warnSkippedWriteRoots([]string{"/mnt/flash", "/srv/nfs"})
+	warnSkippedWriteRoots([]string{flash, nfs})
 	got := restore()
 
 	for _, want := range []string{
-		"strument: allow_write path /mnt/flash does not exist",
-		"strument: allow_write path /srv/nfs does not exist",
+		"strument: allow_write path " + flash + " does not exist",
+		"strument: allow_write path " + nfs + " does not exist",
 		"not writable this session",
 		"Create it and restart Strument",
 		"Derived paths (state, caches) are skipped silently",
@@ -35,9 +43,11 @@ func TestWarnSkippedWriteRootsEmptyAndMissingPaths(t *testing.T) {
 		t.Errorf("a notice was printed with nothing skipped: %q", got)
 	}
 
-	granted := []string{"/srv/a"}
-	want := []string{"/srv/missing"}
-	if got := missingPaths([]string{"/srv/a", "/srv/missing"}, granted); len(got) != 1 || got[0] != want[0] {
+	base := t.TempDir()
+	granted := []string{filepath.Join(base, "a")}
+	want := []string{filepath.Join(base, "missing")}
+	got := missingPaths([]string{filepath.Join(base, "a"), filepath.Join(base, "missing")}, granted)
+	if len(got) != 1 || got[0] != want[0] {
 		t.Errorf("missingPaths = %v, want %v", got, want)
 	}
 }

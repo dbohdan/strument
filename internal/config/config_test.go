@@ -1260,17 +1260,32 @@ default = "m"
 	}
 }
 
+// absPaths returns platform-absolute paths for config values. Hardcoded
+// "/srv/a" is not absolute on Windows, where filepath.IsAbs needs a volume;
+// deriving from t.TempDir() keeps the values absolute on every platform.
+func absPaths(t *testing.T, names ...string) []string {
+	t.Helper()
+	base := t.TempDir()
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = filepath.Join(base, n)
+	}
+	return out
+}
+
 // allow_write is the current name; sandbox_write is a deprecated alias. In one
 // file the two union into one logical value, deduplicated.
 func TestAllowWriteAndSandboxWriteUnion(t *testing.T) {
+	p := absPaths(t, "a", "b", "c")
+	a, b, c := p[0], p[1], p[2]
 	for _, tc := range []struct {
 		name, user string
 		want       []string
 	}{
-		{"allow_write alone", `allow_write = ["/srv/a"]`, []string{"/srv/a"}},
-		{"sandbox_write alias", `sandbox_write = ["/srv/b"]`, []string{"/srv/b"}},
-		{"both, deduplicated", `allow_write = ["/srv/a", "/srv/c"]
-sandbox_write = ["/srv/c", "/srv/b"]`, []string{"/srv/a", "/srv/c", "/srv/b"}},
+		{"allow_write alone", "allow_write = [" + strconv.Quote(a) + "]", []string{a}},
+		{"sandbox_write alias", "sandbox_write = [" + strconv.Quote(b) + "]", []string{b}},
+		{"both, deduplicated", "allow_write = [" + strconv.Quote(a) + ", " + strconv.Quote(c) + "]\n" +
+			"sandbox_write = [" + strconv.Quote(c) + ", " + strconv.Quote(b) + "]", []string{a, c, b}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := harness(t, userConfig+"\n"+tc.user+"\n", "", testEnv)
@@ -1290,7 +1305,8 @@ sandbox_write = ["/srv/c", "/srv/b"]`, []string{"/srv/a", "/srv/c", "/srv/b"}},
 // test checks that the key is classified, not that the merge clears the other
 // spelling. Both keys feed one presence flag, so an empty list is a real value.
 func TestProjectAllowWriteEmptyReplacesUserSandboxWrite(t *testing.T) {
-	user := userConfig + "\nsandbox_write = [\"/srv/user\"]\n"
+	userPath := absPaths(t, "user")[0]
+	user := userConfig + "\nsandbox_write = [" + strconv.Quote(userPath) + "]\n"
 	proj := "allow_write = []\n"
 	opts := harness(t, user, proj, testEnv)
 	if _, err := TrustProject(opts.ProjectRoot, opts.TrustStorePath); err != nil {

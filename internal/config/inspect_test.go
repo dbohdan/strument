@@ -3,6 +3,7 @@ package config
 import (
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -299,9 +300,19 @@ func TestInspectFindsBothConfigForms(t *testing.T) {
 // which was true when the key fed only the sandbox and would hide the new
 // capability. A long list must not be silently truncated.
 func TestInspectAllowWriteDisclosureNamesUnpromptedEdits(t *testing.T) {
-	p1, p2, p3, p4, p5, p6 := "/srv/a", "/srv/b", "/srv/c", "/srv/d", "/srv/e", "/srv/f"
-	insp := inspect(t, "allow_write = [\""+p1+"\", \""+p2+"\", \""+p3+"\", \""+
-		p4+"\", \""+p5+"\", \""+p6+"\"]\n", nil)
+	// Platform-absolute paths: hardcoded "/srv/a" is not absolute on Windows,
+	// where filepath.IsAbs needs a volume. t.TempDir() is absolute everywhere.
+	base := t.TempDir()
+	paths := make([]string, 6)
+	for i := range paths {
+		paths[i] = filepath.Join(base, string(rune('a'+i)))
+	}
+	p1, p2, p3, p4, p5, p6 := paths[0], paths[1], paths[2], paths[3], paths[4], paths[5]
+	quoted := make([]string, len(paths))
+	for i, p := range paths {
+		quoted[i] = strconv.Quote(p)
+	}
+	insp := inspect(t, "allow_write = ["+strings.Join(quoted, ", ")+"]\n", nil)
 	var detail string
 	for _, c := range insp.Capabilities {
 		if c.Key == "allow_write" {
@@ -324,8 +335,9 @@ func TestInspectAllowWriteDisclosureNamesUnpromptedEdits(t *testing.T) {
 
 // The deprecated spelling produces the same disclosure as the new one.
 func TestInspectSandboxWriteAliasDisclosure(t *testing.T) {
+	data := filepath.Join(t.TempDir(), "data")
 	for _, key := range []string{"allow_write", "sandbox_write"} {
-		insp := inspect(t, key+" = [\"/srv/data\"]\n", nil)
+		insp := inspect(t, key+" = ["+strconv.Quote(data)+"]\n", nil)
 		found := false
 		for _, c := range insp.Capabilities {
 			if c.Key == "allow_write" && strings.Contains(c.Detail, "without asking") {

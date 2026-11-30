@@ -22,7 +22,8 @@ func TestAllowWriteRootGrantsAbsolutePath(t *testing.T) {
 	}
 	// A path that is neither under a root nor under the platform temp dir.
 	// t.TempDir() is under temp, so it cannot serve as the "outside" case.
-	outside := "/strument-allow-write-no-such-dir/file.go"
+	// nonTempAbsPath (stage2_test.go) is absolute on every platform.
+	outside := nonTempAbsPath(t, "no-such-dir", "file.go")
 	if reason := c.unsafePath(outside); reason == "" {
 		t.Error("a path outside every root was granted")
 	}
@@ -106,11 +107,16 @@ func TestAllowWriteRootWriteLandsAndIsSnapshotted(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "generated")); !os.IsNotExist(err) {
 		t.Error("a shadow tree was created under the project root")
 	}
-	if len(edited) != 1 || edited[0] != target {
-		t.Errorf("edited = %v, want the granted path", edited)
+	// Stage 2 canonicalizes out-of-root absolute paths to their resolved
+	// destination, so the plan and snapshot keys may differ from the caller's
+	// spelling (on Windows, short names like RUNNER~1 resolve to the full
+	// path). Compare against that canonical form, not the raw target.
+	canonical := c.fullPath(target)
+	if len(edited) != 1 || edited[0] != canonical {
+		t.Errorf("edited = %v, want the canonical path %q", edited, canonical)
 	}
-	if !c.turnSnap.wrote(target) {
-		t.Error("the external write is missing from the turn snapshot")
+	if !c.turnSnap.wrote(canonical) {
+		t.Errorf("the external write is missing from the turn snapshot (canonical %q)", canonical)
 	}
 	// committablePaths (commit.go) drops every absolute key, so this external
 	// write is never staged; the snapshot still holds it for /undo. That filter

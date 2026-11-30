@@ -101,13 +101,26 @@ func TestExternalAliasesComposeAndUndoCannotBeRedirected(t *testing.T) {
 // in-repo is refused. (A temp path stays writable through the unconditional
 // temp grant, so revoking an allow_write root cannot invalidate it — that is
 // correct, not a hole.) The turn stays on the stack when undo refuses.
+// nonTempAbsPath is an absolute path outside the project and outside the
+// platform temp directory, so the unconditional temp grant cannot stand in
+// for an allow_write grant. Hardcoded "/strument-..." is not absolute on
+// Windows (filepath.IsAbs needs a volume), so the volume comes from a temp
+// dir's drive while the directory itself is a synthetic sibling of it.
+func nonTempAbsPath(t *testing.T, parts ...string) string {
+	t.Helper()
+	volume := filepath.VolumeName(t.TempDir())
+	all := append([]string{volume + string(filepath.Separator) + "strument-stage2-external"}, parts...)
+	return filepath.Join(all...)
+}
+
 func TestUndoDestinationRevalidatesRevokedGrant(t *testing.T) {
 	root := t.TempDir()
 	c := toolCoder(t, root)
-	// A synthetic absolute path that is NOT under /tmp (so the temp grant
-	// cannot stand in for the allow_write grant) and not under the project.
-	nonTemp := "/strument-stage2-external/out.txt"
-	c.WriteRoots = []string{"/strument-stage2-external"}
+	// A synthetic absolute path that is NOT under the temp dir (so the temp
+	// grant cannot stand in for the allow_write grant) and not under the project.
+	grantRoot := nonTempAbsPath(t)
+	nonTemp := nonTempAbsPath(t, "out.txt")
+	c.WriteRoots = []string{grantRoot}
 
 	got, err := c.destinationForUndo(nonTemp)
 	if err != nil || got != nonTemp {
@@ -123,7 +136,7 @@ func TestUndoDestinationRevalidatesRevokedGrant(t *testing.T) {
 	// A turn that fails revalidation is not discarded: /undo reports why and
 	// leaves the record so restoring the grant lets a later /undo succeed.
 	granted := t.TempDir()
-	c.WriteRoots = []string{granted, "/strument-stage2-external"}
+	c.WriteRoots = []string{granted, grantRoot}
 	target := filepath.Join(granted, "x.txt")
 	results := toolResults{}
 	var mf bool
@@ -170,7 +183,7 @@ func TestMixedRepoExternalEditCommitsOnlyRepoAndExternalUndoRestarts(t *testing.
 
 	// Control: without the grant, a non-temp external absolute path is refused.
 	// (Everything t.TempDir() gives is under temp, so use a path outside it.)
-	controlTarget := "/strument-stage2-no-such-root/out.txt"
+	controlTarget := nonTempAbsPath(t, "no-such-root", "out.txt")
 	control := toolCoder(t, dir)
 	if reason := control.unsafePath(controlTarget); reason == "" {
 		t.Fatal("a non-granted external path was authorized without allow_write")
