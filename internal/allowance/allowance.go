@@ -143,7 +143,7 @@ func Line(cur Reading, now time.Time) string {
 	if r.Limited {
 		b.WriteString("5h limit reached")
 	} else {
-		b.WriteString("5h " + percent(100 - r.Percent) + " remaining")
+		b.WriteString("5h " + percent(100-r.Percent) + " remaining")
 	}
 	if in := until(r.ResetsAt, now); in != "" {
 		b.WriteString(", resets in " + in)
@@ -160,7 +160,7 @@ func Line(cur Reading, now time.Time) string {
 				b.WriteString(", resets in " + in)
 			}
 		case w.w.Percent >= longWindowShown:
-			b.WriteString("; " + w.name + " " + percent(100 - w.w.Percent) + " remaining")
+			b.WriteString("; " + w.name + " " + percent(100-w.w.Percent) + " remaining")
 		}
 	}
 	return b.String()
