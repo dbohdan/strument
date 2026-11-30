@@ -1687,7 +1687,7 @@ Flash at 3, and a free model at 0, which the line shows as `$0.00` rather than
 leaving out.
 
 The meter comes from `<base_url>/usage`, read once at the end of a turn Go
-charged: how much of the five-hour window is used, as whole percents, and when
+charged: how much of the five-hour window remains, as whole percents, and when
 it resets. The week and the month are added once either has 25% remaining or is
 exhausted. The read waits at most three seconds; past that, or on any other
 failure, the line goes without it. A response without Go's account, from Zen's
