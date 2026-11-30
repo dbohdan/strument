@@ -126,5 +126,6 @@ the raw archive.
 - Distilled scores and the runner: `data/scores.jsonl`, `data/run.py`.
 - Raw transcripts (32), both score files, and the runner, as a Zstandard
   archive:
-  [`experimental-data/strument/2026-11-recall-wording/runs.tar.zst`](https://github.com/dbohdan/experimental-data/blob/676952c/strument/2026-11-recall-wording/runs.tar.zst)
-  at commit `676952c`. Checked for API keys before committing; none present.
+  [`experimental-data/strument/2026-11-recall-wording/runs.tar.zst`](https://github.com/dbohdan/experimental-data/blob/217f828/strument/2026-11-recall-wording/runs.tar.zst)
+  at commit `217f828` (the commit that added them, pinned as the other
+  write-ups do). Checked for API keys before committing; none present.
