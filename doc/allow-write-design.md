@@ -1,9 +1,9 @@
 # Design note: `allow_write` — one grant, two enforcement points
 
-**Status: decided. Stage 1 implemented; Stage 2 (write-pipeline
-canonicalization) not yet.** See [Implementation status](#implementation-status).
-Reviewed by Sol (twice on the design, once on the implementation scope); the
-review history is at the end. Written after a session in which the
+**Status: decided and implemented (Stages 1 and 2).** See
+[Implementation status](#implementation-status). Reviewed by Sol (twice on the
+design, once on the implementation scope); the review history is at the end.
+Written after a session in which the
 model had to copy raw experiment records into `dbohdan/experimental-data`.
 Adding that directory to `sandbox_write` let the shell write there but not the
 `write`, `edit`, or `commit` tools: those were refused with "path escapes the
@@ -21,18 +21,25 @@ pipeline** — an external file is written, snapshotted for `/undo`, and dropped
 from the turn's git commit, exactly as a temp write is today
 (`tempdir_test.go` proves that flow). No new `RootSet` type was needed.
 
-**Stage 2 (not implemented, the release gate Sol named):** the
-write-authorization contract's canonical-destination handling. The plan,
-rollback map and snapshot key on the path *as spelled*; two aliases to one file
-in a single batch can be planned as independent edits and the second overwrite
-the first; rollback and `/undo` re-resolve through `fullPath`, so a retargeted
-symlink or a revoked grant can redirect a restore. Sol's two release tests —
-(a) two aliases compose and a later alias retarget cannot redirect undo, (b) a
-mixed repo/external edit commits only the repo file and external undo survives
-save/restart with the temp grant disabled — are **not yet written**. Until this
-lands, do not claim the whole feature is done: alias collisions and undo after
-revocation are pre-existing bugs in the absolute-path path, but `allow_write`
-gives them much wider exposure by making arbitrary user-named roots writable.
+**Stage 2 (implemented):** the write-authorization contract. Out-of-root
+absolute edit paths are canonicalized to their resolved destination *before*
+the overlay, plan and snapshot key on them, so two spellings of one file (e.g.
+through a symlinked directory) compose in one batch instead of being planned as
+independent edits against stale contents. `writeAtomically` computes each
+destination once and reuses it for the write and the rollback. `/undo` goes
+through `destinationForUndo`, which uses the stored canonical key as-is, refuses
+if an ancestor symlink was retargeted (`ResolveSymlinks` no longer matches the
+stored key), and revalidates the grant against the current `WriteRoots` —
+without discarding the undo record on a refusal. `committablePaths` still drops
+every absolute key, so external files are never staged. Both of Sol's release
+tests land: two aliases compose and a later alias retarget cannot redirect undo;
+a mixed repo/external edit commits only the repo file and external undo survives
+a save/restart round trip. A control assertion in the mixed test confirms a
+non-granted external path is refused without `allow_write`, so the unconditional
+temp grant cannot make the test pass for the wrong reason. The residual
+pathname race (a symlink changed between `unsafePath`'s check and the kernel's
+open) remains documented: closing it needs directory-handle operations, not
+another string comparison.
 
 ## The problem: two policies, one setting
 
@@ -322,19 +329,23 @@ two enforcement points**, not one policy that makes them equivalent.
    trees — a narrow user-selected directory may be safer than all of `/tmp`.
    Keep the absolute-only traversal rule unless the change is explicit and
    tested.
-3. **Grant lifecycle.** Which grants stay active when their targets are missing,
-   replaced, or retargeted after startup, and can `/undo` still restore after a
-   grant is revoked? This decides whether a frozen string can silently authorize
-   a different object.
-4. **Display names for out-of-root files.** Diffs, tool result lines and `/diff`
-   currently show a path relative to *the* project root. Show an absolute
-   out-of-root path (sensible first version), or one relative to its matched
-   root with a marker, and decide how `committablePaths`/`GitIgnored` treat an
-   absolute external path. Without this, "multiple equal roots" is invisible at
-   the review surface.
+3. **Grant lifecycle, remaining.** `/undo` now refuses a destination whose
+   symlink was retargeted or whose `allow_write` grant was revoked
+   (`destinationForUndo`), without discarding the undo record. Still open: a
+   root that is *missing at startup* gets no Landlock rule; a root *replaced at
+   the same canonical pathname* after startup is accepted by string membership
+   with Landlock off; and `/sandbox` should use the installed set rather than
+   `Granted()`'s fresh stat. These are the frozen-string-vs-object cases.
+4. **Display names for out-of-root files.** Canonicalization means tool result
+   lines show the *resolved* absolute path: a live turn writing to
+   `~/.local/state/strument/grant/s2.txt` reported the symlink-resolved
+   `~/Private/.local/state/.../s2.txt` (same inode). Decide whether results
+   show the caller's spelling with the resolved form as a marker, and how
+   `committablePaths`/`GitIgnored` treat an absolute external path. Without
+   this, "multiple equal roots" is invisible at the review surface.
 5. **Deprecation timeline** for `sandbox_write`.
 
-## Implementation sketch (not started)
+## Implementation sketch (both stages done)
 
 | step | file |
 | --- | --- |

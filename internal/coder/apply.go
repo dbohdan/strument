@@ -288,6 +288,54 @@ func (c *Coder) fullPath(rel string) string {
 	return workspace.ResolveSymlinks(filepath.Join(c.Root, filepath.FromSlash(rel)))
 }
 
+// destinationForUndo resolves a snapshot key back to the file /undo must
+// touch. Relative keys are ordinary in-repo paths and keep the old behavior.
+// Absolute keys are the canonical destinations of out-of-root writes: they are
+// NOT re-resolved blindly, because a symlink retargeted since the write would
+// send the restore to a place the turn never touched. The stored key is already
+// resolved, so it is used as-is after two checks — that it still resolves to
+// itself (no ancestor symlink moved), and that it is still writable (its
+// allow_write grant was not revoked). A refusal leaves the undo record on the
+// stack: /undo does not discard a turn it could not restore.
+func (c *Coder) destinationForUndo(rel string) (string, error) {
+	if !filepath.IsAbs(rel) {
+		return c.fullPath(rel), nil
+	}
+	clean := filepath.Clean(filepath.FromSlash(rel))
+	if got := workspace.ResolveSymlinks(clean); got != clean {
+		return "", fmt.Errorf("%s no longer resolves to the file Strument wrote; undo refused", rel)
+	}
+	if !c.stillWritable(clean) {
+		return "", fmt.Errorf("%s is outside the current writable roots; undo refused", rel)
+	}
+	return clean, nil
+}
+
+// stillWritable reports whether abs is inside a root that is still granted to
+// the file tools: the project root, the platform temp dir, or an allow_write
+// root. It is a grant check, not a fresh edit authorization, so it does not
+// repeat the secret/.git refusals a model-supplied path gets.
+func (c *Coder) stillWritable(abs string) bool {
+	if workspace.UnderTempDir(abs) {
+		return true
+	}
+	resolved := workspace.ResolveSymlinks(abs)
+	rootAbs, err := filepath.Abs(c.Root)
+	if err == nil {
+		rel, err := filepath.Rel(workspace.ResolveSymlinks(rootAbs), resolved)
+		if err == nil && !workspace.EscapesRoot(rel) {
+			return true
+		}
+	}
+	for _, root := range c.WriteRoots {
+		rel, err := filepath.Rel(workspace.ResolveSymlinks(root), resolved)
+		if err == nil && !workspace.EscapesRoot(rel) {
+			return true
+		}
+	}
+	return false
+}
+
 // writeAtomically writes the plan's files via temp+rename, rolling the
 // batch back on any failure.
 //
@@ -310,12 +358,16 @@ func (c *Coder) writeAtomically(plan writePlan) error {
 		return errors.New("exiting; nothing was written")
 	}
 	backups := map[string]snapEntry{}
+	// The destination is computed once per path and reused for the write and
+	// the rollback: resolving it twice would let a symlink retargeted between
+	// the two send a restore to a different file than the one just written.
+	fulls := map[string]string{}
 	var order []string
 
 	restore := func() {
 		for _, rel := range order {
 			b := backups[rel]
-			full := c.fullPath(rel)
+			full := fulls[rel]
 			if b.existed {
 				_ = os.WriteFile(full, b.before, b.mode)
 			} else {
@@ -326,6 +378,7 @@ func (c *Coder) writeAtomically(plan writePlan) error {
 
 	for _, rel := range plan.WriteOrder {
 		full := c.fullPath(rel)
+		fulls[rel] = full
 		// Whether the file exists comes from Stat, not from whether it could
 		// be read. The two differ exactly where it matters: a directory, or a
 		// file this process cannot read. Recorded as "did not exist", either

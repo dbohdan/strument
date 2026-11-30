@@ -401,7 +401,10 @@ func (c *Coder) UndoLastTurn() (UndoResult, error) {
 
 	for _, rel := range snap.order {
 		e := snap.entries[rel]
-		full := c.fullPath(rel)
+		full, err := c.destinationForUndo(rel)
+		if err != nil {
+			return UndoResult{}, err
+		}
 		current, err := os.ReadFile(full)
 		if err != nil {
 			// Gone from disk. Whatever happened to it, putting the previous
@@ -532,7 +535,10 @@ func (c *Coder) repend(paths []string) {
 
 // restoreFile puts one file back the way the turn found it.
 func (c *Coder) restoreFile(rel string, e *snapEntry) error {
-	full := c.fullPath(rel)
+	full, err := c.destinationForUndo(rel)
+	if err != nil {
+		return err
+	}
 	if !e.existed {
 		if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
 			return err
@@ -549,7 +555,14 @@ func (c *Coder) restoreFile(rel string, e *snapEntry) error {
 func (c *Coder) redoFiles(snap *turnSnapshot, paths []string) {
 	for _, rel := range paths {
 		e := snap.entries[rel]
-		full := c.fullPath(rel)
+		// Best effort: the up-front check in UndoLastTurn already validated
+		// every destination, so a revalidation failure here means the tree
+		// changed underneath a partial restore. Skip rather than write through
+		// a retargeted symlink.
+		full, err := c.destinationForUndo(rel)
+		if err != nil {
+			continue
+		}
 		mode := e.mode
 		if !e.existed {
 			mode = newFileMode // the turn created it; recreate it as the turn did

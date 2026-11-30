@@ -1474,11 +1474,12 @@ what they grant before recording a decision. The value is read once at startup;
 `/reload` warns that a restart is needed rather than widening a running
 session's writes.
 
-**Stage 1 limitation.** Writes under these roots reuse the existing
-absolute-path write pipeline: an external file is written, snapshotted for
-`/undo`, and dropped from the turn's git commit. Canonical-destination handling
-for two spellings of one file in a single batch, and `/undo` after a grant is
-revoked or a symlink retargeted, is not yet implemented; see
+Writes under these roots use a canonical resolved destination for the whole
+edit pipeline: an external file is written, snapshotted for `/undo`, and dropped
+from the turn's git commit; two spellings of one file compose in a batch; and
+`/undo` refuses a destination whose symlink was retargeted or whose grant was
+revoked, without discarding the undo record. A symlink changed between the
+harness's check and the kernel's open remains a residual race. See
 [`allow-write-design.md`](allow-write-design.md).
 
 ## Built-in functions

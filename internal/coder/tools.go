@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -1283,6 +1284,17 @@ func (c *Coder) applyToolEdits(edits []plannedEdit, results toolResults, matchFa
 			results.setText(e.callID, fmt.Sprintf("Skipped %s: %s", quoteToolArg(e.path), reason))
 			recordEdit(e, "skipped", reason)
 			continue
+		}
+		// Canonical destination for the whole write pipeline. The overlay, the
+		// plan, the snapshot and /undo all key on this spelling, so two paths
+		// that name one file (an absolute path and the same file through a
+		// symlinked directory) compose instead of being planned as two
+		// independent edits against stale contents. Only out-of-root absolute
+		// paths are canonicalized: in-root paths stay relative so git can still
+		// stage them. fullPath resolves symlinks, so the stored key is the
+		// destination the write and the restore both mean.
+		if filepath.IsAbs(e.path) {
+			e.path = c.fullPath(e.path)
 		}
 
 		// A file that changed since the model read it — a formatter it ran, an
