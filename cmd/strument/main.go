@@ -1673,13 +1673,21 @@ func (*historyListCmd) Run(parent *historyCmd) error {
 	return nil
 }
 
-// runLine is one row: the run's number, the start in local time, turns, cost,
-// the model without its provider, and the first line of the prompt.
+// runLine is one row: the run's number, the start in local time, turns, sent
+// and received tokens, cost, the model without its provider, and the first
+// line of the prompt. Sent and received are what a subscription spends rather
+// than a price, so on a run billed at $0.00 they are the useful columns. A run
+// whose turns reported no usage keeps the columns empty rather than showing
+// zeroes, the way an unknown cost stays empty.
 func runLine(number int, r history.RunSummary) string {
 	started := "unknown time    "
 	if !r.Started.IsZero() {
 		// The zone of the person reading, as the markdown headers show turns.
 		started = r.Started.Local().Format("2006-01-02 15:04") //nolint:gosmopolitan // A listing for the terminal's user, in their zone.
+	}
+	sent, received := "", ""
+	if r.TokensKnown {
+		sent, received = coder.FormatTokens(r.Sent), coder.FormatTokens(r.Received)
 	}
 	cost := ""
 	if r.CostKnown {
@@ -1690,8 +1698,8 @@ func runLine(number int, r history.RunSummary) string {
 	if runes := []rune(prompt); len(runes) > promptWidth {
 		prompt = string(runes[:promptWidth-1]) + "…"
 	}
-	return fmt.Sprintf("%3d  %s  %-9s %-9s %-18s %s", number, started,
-		render.Plural(r.Turns, "turn", "turns"), cost, model, prompt)
+	return fmt.Sprintf("%3d  %s  %-9s %-7s %-7s %-9s %-18s %s", number, started,
+		render.Plural(r.Turns, "turn", "turns"), sent, received, cost, model, prompt)
 }
 
 // historyMarkdownCmd renders the record as the transcript used to look.

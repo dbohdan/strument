@@ -234,3 +234,54 @@ func describeFirstDifference(want, got string) string {
 	}
 	return b.String()
 }
+
+// RunSummaries adds up each run's turn rows into sent and received columns.
+// A subscription bills $0.00 a turn, so those counts are what measures a run;
+// a request that failed before usage arrived has no counts rather than zeroes,
+// so a run with none reports TokensKnown false and leaves the columns empty.
+func TestRunSummariesAddsUpTokens(t *testing.T) {
+	root := t.TempDir()
+	writeSegment := func(when time.Time, turns ...record.Record) {
+		t.Helper()
+		seg, err := NewLogSegment(root, DefaultSession, when)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		enc := json.NewEncoder(&b)
+		if err := enc.Encode(record.Record{Type: record.KindSession, Version: record.Version, Model: "flash"}); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range turns {
+			if err := enc.Encode(r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(seg, []byte(b.String()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeSegment(time.Date(2026, 7, 17, 14, 30, 0, 0, time.UTC),
+		record.Record{Type: record.KindTurn, Sent: 2600, Received: 433, Prompt: "first"},
+		record.Record{Type: record.KindTurn, Sent: 1400, Received: 67, Prompt: "second"})
+	// A run whose only turn failed before usage arrived: no counts at all.
+	writeSegment(time.Date(2026, 7, 17, 15, 30, 0, 0, time.UTC),
+		record.Record{Type: record.KindTurn, Prompt: "failed"})
+
+	runs, err := RunSummaries(root, DefaultSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 2 {
+		t.Fatalf("got %d runs, want 2", len(runs))
+	}
+	if runs[0].Sent != 4000 || runs[0].Received != 500 || !runs[0].TokensKnown {
+		t.Errorf("first run tokens = %d sent, %d received, known %v; want 4000/500/true",
+			runs[0].Sent, runs[0].Received, runs[0].TokensKnown)
+	}
+	if runs[1].Sent != 0 || runs[1].Received != 0 || runs[1].TokensKnown {
+		t.Errorf("no-usage run = %d sent, %d received, known %v; want 0/0/false",
+			runs[1].Sent, runs[1].Received, runs[1].TokensKnown)
+	}
+}

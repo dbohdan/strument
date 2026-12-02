@@ -260,6 +260,13 @@ type RunSummary struct {
 	// Started is when the run opened its segment, read from the file name.
 	Started time.Time
 	Turns   int
+	// Sent and Received are the run's turn rows summed, the counts a
+	// subscription's meter is spent against. TokensKnown says at least one
+	// turn reported usage: a request that failed before usage arrived has no
+	// counts rather than zeroes, so a run with none shows empty columns.
+	Sent        int
+	Received    int
+	TokensKnown bool
 	// Prompt is the first thing typed in the run, and Model the model of its
 	// last turn — the session header's when the run finished no turn.
 	Prompt    string
@@ -290,6 +297,9 @@ func RunSummaries(projectRoot, session string) ([]RunSummary, error) {
 			case r.Type == record.KindTurn:
 				s.Turns++
 				s.Model = r.Model
+				s.Sent += r.Sent
+				s.Received += r.Received
+				s.TokensKnown = s.TokensKnown || r.Sent > 0 || r.Received > 0
 				s.Cost += r.Cost
 				s.CostKnown = s.CostKnown || r.CostKnown
 				if s.Prompt == "" {

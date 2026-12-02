@@ -69,8 +69,11 @@ them.
 ### Reading it
 
 - `strument history list` shows the session's runs, newest first. Each row has
-  the run's number, when it started, its turns, cost and model, and what it was
-  asked.
+  the run's number, when it started, its turns, tokens sent and received, cost
+  and model, and what it was asked. The token columns are what a subscription
+  spends: on a plan whose every turn is billed at `$0.00`, they are the useful
+  measure of a run. A run whose turns reported no usage leaves them empty
+  rather than showing zeroes.
 - `strument history markdown` renders the whole session as a Markdown
   transcript. `-t <n>` limits it to the last *n* turns.
 - `strument history path` prints the newest run's file, for `jq` and other

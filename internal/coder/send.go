@@ -1412,6 +1412,10 @@ func formatTokens(n int) string {
 	return fmt.Sprintf("%.1fk", float64(n)/1000.0)
 }
 
+// FormatTokens renders a token count the way the usage line does, so the
+// history listing's columns and the per-turn line agree on what "72.6k" means.
+func FormatTokens(n int) string { return formatTokens(n) }
+
 // FormatCost renders a dollar amount the way the usage line does, with enough
 // digits that a fraction of a cent is not shown as 0.00.
 func FormatCost(v float64) string { return formatCost(v) }

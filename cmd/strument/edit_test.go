@@ -591,7 +591,8 @@ func TestHistoryListShowsStableNumbers(t *testing.T) {
 		body := `{"type":"session","version":1,"model":"flash"}` + "\n"
 		if prompt != "" {
 			body += `{"type":"turn","time":"2026-09-25T09:00:00Z","model":"openrouter/x/flash",` +
-				`"outcome":"Success","cost":0.5,"cost_known":true,"prompt":"` + prompt + `","answer":"ok"}` + "\n"
+				`"outcome":"Success","cost":0.5,"cost_known":true,"sent":2600,"received":433,` +
+				`"prompt":"` + prompt + `","answer":"ok"}` + "\n"
 		}
 		if err := os.WriteFile(seg, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
@@ -623,6 +624,9 @@ func TestHistoryListShowsStableNumbers(t *testing.T) {
 		}
 		if !strings.Contains(lines[i], "$0.50") || !strings.Contains(lines[i], " flash ") {
 			t.Errorf("row %d = %q, want the cost and the model without its provider", i, lines[i])
+		}
+		if !strings.Contains(lines[i], "2.6k") || !strings.Contains(lines[i], "433") {
+			t.Errorf("row %d = %q, want the sent and received token columns", i, lines[i])
 		}
 	}
 
