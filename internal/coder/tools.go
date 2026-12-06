@@ -426,7 +426,15 @@ func (c *Coder) runAskUser(tc llm.ToolCall, needsReflection *bool) string {
 
 	var b strings.Builder
 	b.WriteString("The user answered:")
-	for _, q := range a.Questions {
+	for i, q := range a.Questions {
+		// A blank line between questions. Each Ask prints its ‹question› block
+		// and option list on the screen, and the narration below closes it;
+		// without this the next question's block runs straight into that line.
+		// Printf("") is a bare newline, which termOutput's blankGuard collapses
+		// if something already left a blank, so this never doubles one.
+		if i > 0 {
+			c.Out.Printf("")
+		}
 		labels := c.Asker.Ask(AskRequest(q))
 		answer := strings.Join(labels, ", ")
 		if answer == "" {

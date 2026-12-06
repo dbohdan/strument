@@ -572,6 +572,62 @@ func TestParseAskArgs(t *testing.T) {
 	}
 }
 
+// Consecutive questions in one call are separated by a blank line on the
+// screen. Each Ask prints its ‹question› block and options, and runAskUser
+// closes it with a narration line; without the separator the next question's
+// block runs straight into that line. One blank for two questions, none before
+// the first, and blankGuard collapses a double if something already left one.
+func TestAskUserSeparatesQuestions(t *testing.T) {
+	c := testCoder(t)
+	out := &captureOut{}
+	c.Out = out
+	asker := &stubAsker{answer: "1"}
+	c.Asker = asker
+
+	call := llm.ToolCall{
+		ID:   "call_1",
+		Name: toolAskUser,
+		Arguments: `{"questions":[` +
+			`{"question":"First?","options":[{"label":"a"},{"label":"b"}]},` +
+			`{"question":"Second?","options":[{"label":"c"},{"label":"d"}]}` +
+			`]}`,
+	}
+	reflected := false
+	result := c.runAskUser(call, &reflected)
+	if reflected {
+		t.Fatal("a valid two-question call reflected")
+	}
+	if len(asker.asked) != 2 || asker.asked[0] != "First?" || asker.asked[1] != "Second?" {
+		t.Fatalf("asked = %v, want both questions in order", asker.asked)
+	}
+	if !strings.Contains(result, `"First?" → "a"`) || !strings.Contains(result, `"Second?" → "c"`) {
+		t.Errorf("result = %q, want both answers", result)
+	}
+
+	// The narration for each question, with exactly one empty line between
+	// them and none before the first.
+	first, second := -1, -1
+	for i, line := range out.lines {
+		if strings.Contains(line, `User answered "a" to "First?"`) {
+			first = i
+		}
+		if strings.Contains(line, `User answered "c" to "Second?"`) {
+			second = i
+		}
+	}
+	if first < 0 || second < 0 {
+		t.Fatalf("missing a narration line: %v", out.lines)
+	}
+	if second-first != 2 || out.lines[first+1] != "" {
+		t.Errorf("between the narrations: %q, want exactly one blank line", out.lines[first:second])
+	}
+	for i, line := range out.lines[:first] {
+		if line == "" {
+			t.Errorf("a blank line before the first question at index %d: %v", i, out.lines[:first])
+		}
+	}
+}
+
 // TestAskUserReplay drives a full ask_user_question turn through the fixture
 // harness: the scripted "ask" row answers the question by index, the result
 // text carries question and label, the narration line prints, and the turn is
